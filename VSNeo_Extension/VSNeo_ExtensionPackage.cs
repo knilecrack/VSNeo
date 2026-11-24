@@ -192,6 +192,7 @@ public sealed partial class VSNeo_ExtensionPackage : AsyncPackage
         session.ToggleRequested += OnToggleRequested;
         session.SelectActionRequested += OnSelectActionRequested;
         session.RangeActionRequested += OnRangeActionRequested;
+        session.MultiCaretsRequested += OnMultiCaretsRequested;
         session.RequestHandler = (method, args) => method switch
         {
             Editor.InfoRequest.Method => Editor.InfoRequest.HandleAsync(session),

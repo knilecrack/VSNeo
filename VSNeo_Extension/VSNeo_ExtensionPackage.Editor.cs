@@ -55,6 +55,31 @@ public sealed partial class VSNeo_ExtensionPackage
     }
 
     /// <summary>
+    /// vsneo.multi_caret: nvim found the matches, the caret synchronizer
+    /// places a selection on each. RPC thread; hops at KeyResponse, the
+    /// priority the mode change's own caret pass runs at, so the two keep
+    /// their order.
+    /// </summary>
+    private void OnMultiCaretsRequested(int primary, int[] flat)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null)
+        {
+            return;
+        }
+
+#pragma warning disable VSTHRD001
+        _ = dispatcher.BeginInvoke(UiPriority.KeyResponse, new Action(() =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            try
+            { Editor.CursorSynchronizer.Instance?.ArmMultiCarets(primary, flat); }
+            catch (Exception ex) { Log.Write("multi-caret placement failed", ex); }
+        }));
+#pragma warning restore VSTHRD001
+    }
+
+    /// <summary>
     /// An operator's range from vsneo.operator: select it in the active view,
     /// run the command over it, collapse the selection to the range's start
     /// (where Vim leaves the cursor after an operator). The command's edits

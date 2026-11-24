@@ -250,6 +250,11 @@ internal sealed partial class CursorSynchronizer
         // key processor), so nvim's cursor leads and the caret follows it.
         var session = VSNeo_ExtensionPackage.Session;
         var mode = session == null ? VimMode.Unknown : session.State.Mode;
+        if (HoldForMultiCarets(view, mode))
+        {
+            return;
+        }
+
         if (mode == VimMode.Insert
             && Interlocked.Exchange(ref _applyOnceInInsert, 0) == 0)
         {

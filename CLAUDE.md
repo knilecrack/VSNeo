@@ -664,6 +664,21 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   stay honest as earlier replays shift the buffer, and iterating a stored
   list instead of re-searching means a replacement that itself matches the
   pattern cannot loop. One-shot per arming; undo is per replay pass.
+- `vsneo.multi_caret(where)` is the other way to edit a match set: no
+  replay, Visual Studio's own multiple carets. The companion collects the
+  matches of `@/` with `matchbufline` (whole-line context, so `\zs` and
+  lookbehinds hold, and it reports a width where `searchpos` cannot for a
+  zero-width match; smartcase is applied by hand), sends them as
+  `vsneo_multi_carets` and runs `startinsert`. `CursorSynchronizer.MultiCaret.cs`
+  places one selection per match through the multi-selection broker once the
+  mode cache reads Insert - the notification and the mode push are separate
+  messages, and selections placed in normal mode are cleared by the next
+  caret pass - and `HoldForMultiCarets` keeps every caret pass off the view
+  until insert ends, when the ordinary `ResetSelection` drops the extra
+  carets. Typing is plain insert passthrough, one multi-span edit per key.
+  The entry must never delete through nvim (`cgn`): a pending remote edit
+  routes typed text through nvim, which has one cursor. `.` falls back to
+  native for such a session (`dr.visual`), and a macro does not record it.
 - `$` in blockwise visual runs to the end of every line. The companion reads
   that state off `curswant == v:maxcol` and flags it in `vsneo_state`;
   `CursorSynchronizer.ApplyRaggedBlock` then draws one selection per line

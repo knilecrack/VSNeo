@@ -9,23 +9,55 @@ using VSNeo_Extension.Nvim;
 
 namespace VSNeo_Extension.Editor;
 
-// vsneo.multi_caret: a Visual Studio selection on every match nvim found, for
-// the length of one insert session. Insert typing is Visual Studio's, so it
-// lands at every caret natively; this file only places the selections and
-// keeps nvim's cursor reports from clearing them while insert lasts.
+// Multi-caret insert sessions: several Visual Studio carets for the length of
+// one insert session. Insert typing is Visual Studio's, so it lands at every
+// caret natively, IntelliSense included. Three ways in, one session:
+//   - nvim asks (vsneo_multi_carets): the matches of @/ (vsneo.multi_caret)
+//     or the lines of a visual block (I / A / c) - placed here once the mode
+//     cache reads Insert;
+//   - Visual Studio made them (Ctrl+Alt+click, Shift+Alt+. / ; ,
+//     Shift+Alt+arrows) in normal or visual mode, where typed keys are
+//     nvim's commands - nvim is asked into insert (vsneo.vs_carets) and the
+//     carets are kept until it gets there.
+// While the session lasts the caret passes leave the view alone (nvim has one
+// cursor; applying it, or resetting the selection, would collapse the rest).
+// Leaving insert ends it, and the ordinary ResetSelection drops the extras.
 internal sealed partial class CursorSynchronizer
 {
-    // UI thread only. The request waits here until the mode cache reads
-    // Insert: the notification and the mode push are separate messages, and
-    // selections placed in normal mode are cleared by the next cursor report.
-    private int[]? _multiCaretPending;   // {row, startByte, endByte} per match
+    // UI thread only. A request from nvim waits here until the mode cache
+    // reads Insert: the notification and the mode push are separate
+    // messages, and selections placed in normal mode are cleared by the next
+    // cursor report.
+    private int[]? _multiCaretPending;   // {row, startByte, endByte, pad} per caret
     private int _multiCaretPrimary;
     private int _multiCaretDeadline;     // TickCount; a request whose insert never came is dropped
-    private bool _multiCaretLive;        // placed; the carets are the typist's until insert ends
+
+    // Visual Studio made the carets and nvim was asked into insert: they are
+    // held until it arrives, or until the deadline if it never does.
+    private bool _multiCaretStarting;
+    private int _multiCaretStartDeadline;
+
+    private bool _multiCaretLive;        // in insert with the carets: they are the typist's
+    private bool _placingMultiCarets;    // our own broker calls, not a user gesture
+    private bool _caretCommand;          // an add-a-caret command is running...
+    private int _caretCommandUntil;      // ...until this TickCount
 
     private const int MultiCaretArmMs = 1000;
+    private const int Stride = 4;
 
-    /// <summary>UI thread. Matches from vsneo_multi_carets, placed now or on the entry into insert.</summary>
+    /// <summary>
+    /// UI thread, the command filter's Exec, before Visual Studio runs an
+    /// add-a-caret command (CaretCommands). With no selection its first run
+    /// selects the word under the caret - a single selection - which is
+    /// then a session too. A field write: the filter is the key path.
+    /// </summary>
+    internal void ExpectCaretCommand()
+    {
+        _caretCommand = true;
+        _caretCommandUntil = unchecked(Environment.TickCount + 500);
+    }
+
+    /// <summary>UI thread. Carets from vsneo_multi_carets, placed now or on the entry into insert.</summary>
     internal void ArmMultiCarets(int primary, int[] flat)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
@@ -42,26 +74,41 @@ internal sealed partial class CursorSynchronizer
     }
 
     /// <summary>
-    /// UI thread, from every caret pass. True while the multi-caret session
+    /// UI thread, from every caret pass. True while a multi-caret session
     /// owns the view's caret and selections: the pass must not apply nvim's
     /// cursor (one caret) or reset the selection (which clears the rest).
-    /// Leaving insert ends the session; the pass that follows clears the
-    /// secondary selections through ResetSelection as for any other mode.
     /// </summary>
     private bool HoldForMultiCarets(IWpfTextView view, VimMode mode)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
 
-        if (_multiCaretPending != null
-            && unchecked(Environment.TickCount - _multiCaretDeadline) > 0)
+        int now = Environment.TickCount;
+        if (_multiCaretPending != null && unchecked(now - _multiCaretDeadline) > 0)
         {
             _multiCaretPending = null;
         }
 
+        if (_multiCaretStarting && unchecked(now - _multiCaretStartDeadline) > 0)
+        {
+            _multiCaretStarting = false;
+        }
+
         if (mode != VimMode.Insert)
         {
+            // Leaving insert ends a live session. A starting one is still on
+            // its way in (out of visual through normal, then insert): its
+            // carets are Visual Studio's to keep until then.
             _multiCaretLive = false;
-            return false;
+            return _multiCaretStarting;
+        }
+
+        if (_multiCaretStarting)
+        {
+            _multiCaretStarting = false;
+            _multiCaretLive = true;
+            // The one caret application insert entry is owed would collapse
+            // the carets onto nvim's cursor.
+            Interlocked.Exchange(ref _applyOnceInInsert, 0);
         }
 
         if (_multiCaretPending != null)
@@ -70,6 +117,79 @@ internal sealed partial class CursorSynchronizer
         }
 
         return _multiCaretLive;
+    }
+
+    /// <summary>
+    /// UI thread, the active view's broker. Several selections the user made
+    /// in normal or visual mode become a session. Blockwise visual is
+    /// skipped: its ragged-$ draw is ours and uses the broker too.
+    /// </summary>
+    private void OnMultiSelectionChanged(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+
+        if (_applying || _placingMultiCarets || _multiCaretLive || _multiCaretStarting)
+        {
+            return;
+        }
+
+        var view = _activeView;
+        var broker = (view as ITextView2)?.MultiSelectionBroker;
+        if (view == null || view.IsClosed || broker == null || !VSNeoSettings.Enabled)
+        {
+            return;
+        }
+
+        // A flag beside the deadline, never the deadline alone: TickCount
+        // runs negative after 25 days up, and a zero deadline read as live.
+        bool caretCommand = _caretCommand
+            && unchecked(Environment.TickCount - _caretCommandUntil) < 0
+            && !view.Selection.IsEmpty;
+        if (!broker.HasMultipleSelections && !caretCommand)
+        {
+            return;
+        }
+
+        var session = VSNeo_ExtensionPackage.Session;
+        if (session == null || !session.IsReady)
+        {
+            return;
+        }
+
+        var state = session.State;
+        bool normal = state.Mode == VimMode.Normal;
+        bool charOrLineVisual = state.Mode == VimMode.Visual && state.VisualKind != '\x16';
+        if (!normal && !charOrLineVisual)
+        {
+            return;
+        }
+
+        _caretCommand = false;
+        _multiCaretStarting = true;
+        _multiCaretStartDeadline = unchecked(Environment.TickCount + MultiCaretArmMs);
+        Observe(session.RequestAsync("nvim_exec_lua", "vsneo.vs_carets()", Array.Empty<object>()));
+    }
+
+    private void WatchMultiSelections(IWpfTextView view)
+    {
+        var broker = (view as ITextView2)?.MultiSelectionBroker;
+        if (broker != null)
+        {
+            broker.MultiSelectionSessionChanged += OnMultiSelectionChanged;
+        }
+    }
+
+    private void UnwatchMultiSelections(IWpfTextView view)
+    {
+        var broker = (view as ITextView2)?.MultiSelectionBroker;
+        if (broker != null)
+        {
+            broker.MultiSelectionSessionChanged -= OnMultiSelectionChanged;
+        }
+
+        _multiCaretPending = null;
+        _multiCaretStarting = false;
+        _multiCaretLive = false;
     }
 
     private void PlaceMultiCarets(IWpfTextView view)
@@ -86,41 +206,116 @@ internal sealed partial class CursorSynchronizer
             return;
         }
 
-        var snapshot = view.TextSnapshot;
-        var selections = new List<Selection>(flat.Length / 3);
-        Selection? primary = null;
-        for (int i = 0; i + 2 < flat.Length; i += 3)
+        // Resolved on the snapshot nvim's byte columns describe, before the
+        // padding and deletions below change it.
+        var before = view.TextSnapshot;
+        var carets = new List<(int Start, int End, int Pad)>(flat.Length / Stride);
+        var primaryIndex = -1;
+        for (int i = 0; i + Stride - 1 < flat.Length; i += Stride)
         {
-            if (flat[i] < 0 || flat[i] >= snapshot.LineCount)
+            if (flat[i] < 0 || flat[i] >= before.LineCount)
             {
                 continue;
             }
 
-            var line = snapshot.GetLineFromLineNumber(flat[i]);
+            var line = before.GetLineFromLineNumber(flat[i]);
             int start = Math.Min(ColumnMapper.ByteToChar(line, Math.Max(flat[i + 1], 0)), line.Length);
             int end = Math.Max(start, Math.Min(ColumnMapper.ByteToChar(line, Math.Max(flat[i + 2], 0)), line.Length));
-
-            var selection = new Selection(new SnapshotSpan(line.Start + start, line.Start + end), false);
-            selections.Add(selection);
-            if (i / 3 == _multiCaretPrimary)
+            if (i / Stride == _multiCaretPrimary)
             {
-                primary = selection;
+                primaryIndex = carets.Count;
             }
+
+            carets.Add((line.Start + start, line.Start + end, flat[i + 3]));
         }
 
-        if (selections.Count == 0)
+        if (carets.Count == 0)
         {
             return;
         }
 
-        // The one caret application insert entry is owed would put a single
-        // caret on nvim's cursor; the primary selection's caret is pushed to
-        // nvim instead (OnCaretPositionChanged), like any insert-mode move.
-        Interlocked.Exchange(ref _applyOnceInInsert, 0);
+        _placingMultiCarets = true;
+        try
+        {
+            // A's padding and c's deletion, made here rather than in nvim (see
+            // vsneo.lua's multi-caret section), in one edit. The session's
+            // insert has begun, so InsertUndoGroup counts it as part of the
+            // insert: one u undoes the block insert, as in Vim.
+            var after = ApplyMultiCaretEdits(view, before, carets);
 
-        view.Selection.Mode = TextSelectionMode.Stream;
-        broker.SetSelectionRange(selections, primary ?? selections[0]);
-        view.Caret.EnsureVisible();
-        _multiCaretLive = true;
+            var selections = new List<Selection>(carets.Count);
+            foreach (var (start, end, pad) in carets)
+            {
+                // Translated through the edit: padding inserted at a line end
+                // is passed (the caret goes after it), a deletion collapses
+                // onto its start.
+                var s = new SnapshotPoint(before, start).TranslateTo(after,
+                    pad > 0 ? PointTrackingMode.Positive : PointTrackingMode.Negative);
+                var e = pad == 0 ? new SnapshotPoint(before, end).TranslateTo(after, PointTrackingMode.Positive) : s;
+                selections.Add(new Selection(new SnapshotSpan(s, e), false));
+            }
+
+            var primary = selections[primaryIndex >= 0 ? primaryIndex : 0];
+
+            // The one caret application insert entry is owed would put a
+            // single caret on nvim's cursor.
+            Interlocked.Exchange(ref _applyOnceInInsert, 0);
+
+            view.Selection.Mode = TextSelectionMode.Stream;
+            broker.SetSelectionRange(selections, primary);
+            view.Caret.EnsureVisible();
+            _multiCaretLive = true;
+
+            // nvim's cursor follows the primary caret, as it follows the
+            // caret in any insert session.
+            PushCaret(primary.InsertionPoint.Position, force: true);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("multi-caret placement failed", ex);
+        }
+        finally
+        {
+            _placingMultiCarets = false;
+        }
+    }
+
+    /// <summary>
+    /// The pad &gt; 0 (spaces appended) and pad &lt; 0 (span deleted) edits,
+    /// applied together; returns the snapshot after them, or
+    /// <paramref name="before"/> when there were none.
+    /// </summary>
+    private static ITextSnapshot ApplyMultiCaretEdits(
+        IWpfTextView view, ITextSnapshot before, List<(int Start, int End, int Pad)> carets)
+    {
+        bool any = false;
+        foreach (var c in carets)
+        {
+            if (c.Pad > 0 || (c.Pad < 0 && c.End > c.Start))
+            {
+                any = true;
+                break;
+            }
+        }
+
+        if (!any)
+        {
+            return before;
+        }
+
+        using var edit = view.TextBuffer.CreateEdit();
+        foreach (var (start, end, pad) in carets)
+        {
+            if (pad > 0)
+            {
+                edit.Insert(start, new string(' ', pad));
+            }
+            else if (pad < 0 && end > start)
+            {
+                edit.Delete(start, end - start);
+            }
+        }
+
+        return edit.Apply();
     }
 }

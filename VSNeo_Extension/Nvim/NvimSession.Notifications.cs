@@ -103,8 +103,10 @@ internal sealed partial class NvimSession
 
                 break;
             case "vsneo_multi_carets":
-                // [primary index, flat {row, startByte, endByte} per match]:
-                // vsneo.multi_caret, 0-based, end exclusive.
+                // [primary index, flat {row, startByte, endByte, pad} per
+                // caret]: vsneo.multi_caret / vsneo.block_carets, 0-based,
+                // end exclusive; pad > 0 spaces to append first, -1 the span
+                // to delete first (CursorSynchronizer.MultiCaret).
                 if (args != null && args.Length > 1 && args[1] is object[] matches)
                 {
                     try

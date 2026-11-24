@@ -91,6 +91,15 @@ public class InsertKeyDecisionTests
     }
 
     [Fact]
+    public void Insert_maps_stand_down_for_multiple_carets_but_sethandler_does_not()
+    {
+        // imap <right> <esc><right> would leave insert and drop every caret
+        Assert.False(InsertKeyDecision.ShouldClaimInsertMap(VimMode.Insert, true, false, true, multiCaret: true));
+        Assert.True(InsertKeyDecision.ShouldClaimInsertMap(VimMode.Insert, true, true, false, multiCaret: true));
+        Assert.True(InsertKeyDecision.ShouldClaimInsertMap(VimMode.Insert, true, false, true, multiCaret: false));
+    }
+
+    [Fact]
     public void Redo_is_normal_mode_only()
     {
         Assert.True(InsertKeyDecision.ShouldRedo(VimMode.Normal, true));

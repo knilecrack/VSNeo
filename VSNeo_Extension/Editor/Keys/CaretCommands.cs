@@ -17,26 +17,26 @@ namespace VSNeo_Extension.Editor;
 /// </summary>
 internal static class CaretCommands
 {
-    private static readonly string[] Names =
+    private static readonly (string Name, bool All)[] Names =
     {
-        "Edit.InsertNextMatchingCaret",
-        "Edit.InsertCaretsAtAllMatching",
+        ("Edit.InsertNextMatchingCaret", false),
+        ("Edit.InsertCaretsAtAllMatching", true),
     };
 
     // UI thread only: written at package load, read in the filter's Exec.
-    private static (Guid Group, uint Id)[] s_commands = Array.Empty<(Guid, uint)>();
+    private static (Guid Group, uint Id, bool All)[] s_commands = Array.Empty<(Guid, uint, bool)>();
 
     /// <summary>UI thread, at package load. A command this version lacks is skipped.</summary>
     public static void Resolve(EnvDTE.DTE dte)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        var found = new System.Collections.Generic.List<(Guid, uint)>(Names.Length);
-        foreach (var name in Names)
+        var found = new System.Collections.Generic.List<(Guid, uint, bool)>(Names.Length);
+        foreach (var (name, all) in Names)
         {
             try
             {
                 var command = dte.Commands.Item(name, -1);
-                found.Add((new Guid(command.Guid), (uint)command.ID));
+                found.Add((new Guid(command.Guid), (uint)command.ID, all));
             }
             catch (Exception ex)
             {
@@ -47,17 +47,22 @@ internal static class CaretCommands
         s_commands = found.ToArray();
     }
 
-    /// <summary>UI thread, the filter's Exec. A cached comparison, no I/O.</summary>
-    public static bool Is(Guid group, uint id)
+    /// <summary>
+    /// UI thread, the filter's Exec. A cached comparison, no I/O: whether
+    /// the command is one of them, and whether it is the all-matches one.
+    /// </summary>
+    public static bool Is(Guid group, uint id, out bool all)
     {
-        foreach (var (g, i) in s_commands)
+        foreach (var (g, i, a) in s_commands)
         {
             if (i == id && g == group)
             {
+                all = a;
                 return true;
             }
         }
 
+        all = false;
         return false;
     }
 }

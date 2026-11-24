@@ -39,10 +39,18 @@ internal sealed partial class CursorSynchronizer
 
     private bool _multiCaretLive;        // in insert with the carets: they are the typist's
     private bool _placingMultiCarets;    // our own broker calls, not a user gesture
+    private string? _caretWord;          // the word Shift+Alt+. / ; started from, whole-word matched
     private bool _caretCommand;          // an add-a-caret command is running...
     private int _caretCommandUntil;      // ...until this TickCount
 
     private const int MultiCaretArmMs = 1000;
+
+    /// <summary>
+    /// UI thread, the key paths. A field read: the user's insert mappings
+    /// stand down while several carets are live (InsertKeyDecision), so the
+    /// arrows, Home and End move all of them.
+    /// </summary>
+    internal bool MultiCaretSessionActive => _multiCaretLive || _multiCaretStarting;
     private const int Stride = 4;
 
     /// <summary>
@@ -99,6 +107,11 @@ internal sealed partial class CursorSynchronizer
             // its way in (out of visual through normal, then insert): its
             // carets are Visual Studio's to keep until then.
             _multiCaretLive = false;
+            if (!_multiCaretStarting)
+            {
+                _caretWord = null;
+            }
+
             return _multiCaretStarting;
         }
 
@@ -164,10 +177,126 @@ internal sealed partial class CursorSynchronizer
             return;
         }
 
+        BeginGestureSession(session);
+    }
+
+    /// <summary>Visual Studio has the carets; nvim is asked into insert, and they are held until it arrives.</summary>
+    private void BeginGestureSession(NvimSession session)
+    {
         _caretCommand = false;
         _multiCaretStarting = true;
         _multiCaretStartDeadline = unchecked(Environment.TickCount + MultiCaretArmMs);
         Observe(session.RequestAsync("nvim_exec_lua", "vsneo.vs_carets()", Array.Empty<object>()));
+    }
+
+    /// <summary>
+    /// UI thread, the command filter's Exec. Shift+Alt+. (<paramref name="all"/>
+    /// false) and Shift+Alt+; started from a plain caret in normal mode, or
+    /// repeated in the session that started: whole words, as Vim's * matches,
+    /// never the word inside a longer identifier (Visual Studio's own matching
+    /// took CreateDucks in ScenarioCreateDucks too). False leaves the command
+    /// to Visual Studio: an explicit selection (visual mode, a mouse drag)
+    /// keeps its text matching, as does a caret on no word.
+    /// </summary>
+    internal bool TryCaretCommand(bool all)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+
+        var view = _activeView;
+        var broker = (view as ITextView2)?.MultiSelectionBroker;
+        var session = VSNeo_ExtensionPackage.Session;
+        if (view == null || view.IsClosed || broker == null || session == null || !session.IsReady
+            || !VSNeoSettings.Enabled)
+        {
+            return false;
+        }
+
+        var snapshot = view.TextSnapshot;
+        bool fresh = session.State.Mode == VimMode.Normal && !_multiCaretStarting && !_multiCaretLive
+            && !broker.HasMultipleSelections && view.Selection.IsEmpty;
+        // The session this word started, as long as the primary selection
+        // still holds the word: once typed over, the command is Visual
+        // Studio's again.
+        bool continuing = !fresh && _caretWord != null && (_multiCaretStarting || _multiCaretLive)
+            && broker.PrimarySelection.Extent.SnapshotSpan.GetText() == _caretWord;
+        if (!fresh && !continuing)
+        {
+            return false;
+        }
+
+        // ponytail: the whole snapshot as a string per press - a gesture, not
+        // typing; search the lines instead if it ever shows on huge files.
+        string text = snapshot.GetText();
+        int caretStart = -1;
+        if (fresh)
+        {
+            if (!WholeWordMatches.WordAt(text, view.Caret.Position.BufferPosition.Position, out caretStart, out int length))
+            {
+                return false;
+            }
+
+            _caretWord = text.Substring(caretStart, length);
+        }
+
+        string word = _caretWord!;
+        _placingMultiCarets = true;
+        try
+        {
+            if (all)
+            {
+                var starts = WholeWordMatches.All(text, word);
+                int primaryStart = fresh ? caretStart : broker.PrimarySelection.Start.Position.Position;
+                var selections = new List<Selection>(starts.Count);
+                Selection? primary = null;
+                foreach (int s in starts)
+                {
+                    var selection = new Selection(new SnapshotSpan(snapshot, s, word.Length), false);
+                    selections.Add(selection);
+                    if (s == primaryStart)
+                    {
+                        primary = selection;
+                    }
+                }
+
+                view.Selection.Mode = TextSelectionMode.Stream;
+                broker.SetSelectionRange(selections, primary ?? selections[0]);
+            }
+            else if (fresh)
+            {
+                // The first press only selects the word, as Visual Studio's does.
+                view.Selection.Mode = TextSelectionMode.Stream;
+                view.Selection.Select(new SnapshotSpan(snapshot, caretStart, word.Length), false);
+            }
+            else
+            {
+                var taken = new HashSet<int>();
+                foreach (var s in broker.AllSelections)
+                {
+                    taken.Add(s.Start.Position.Position);
+                }
+
+                int next = WholeWordMatches.Next(text, word, broker.PrimarySelection.Start.Position.Position, taken);
+                if (next >= 0)
+                {
+                    var selection = new Selection(new SnapshotSpan(snapshot, next, word.Length), false);
+                    broker.AddSelection(selection);
+                    broker.TrySetAsPrimarySelection(selection);
+                }
+            }
+
+            view.Caret.EnsureVisible();
+        }
+        finally
+        {
+            _placingMultiCarets = false;
+        }
+
+        if (fresh)
+        {
+            BeginGestureSession(session);
+        }
+
+        return true;
     }
 
     private void WatchMultiSelections(IWpfTextView view)
@@ -190,6 +319,7 @@ internal sealed partial class CursorSynchronizer
         _multiCaretPending = null;
         _multiCaretStarting = false;
         _multiCaretLive = false;
+        _caretWord = null;
     }
 
     private void PlaceMultiCarets(IWpfTextView view)

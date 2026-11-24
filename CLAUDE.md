@@ -117,6 +117,7 @@ every consumer.
       Editor/Keys/PasteDecision.cs              the Paste command's two gestures, pure, unit-tested
       Editor/Keys/IntelliSenseGate.cs            is VS's own UI owed this keystroke?
       Editor/Keys/CaretCommands.cs              VS's add-a-caret commands, resolved by name, matched in Exec
+      Editor/Cursor/WholeWordMatches.cs         whole-word matching for those commands, pure, unit-tested
       Editor/Keys/KeyEncoder.cs       WPF keys -> nvim notation
       Editor/BufferMirror.cs     VS -> nvim: one nvim buffer per document, edits as spans; Registry.cs keeps
                                  the one-writer rule and buffer creation, Verify.cs the drift repair,
@@ -692,8 +693,17 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   selects the word - a single selection - so the command filter flags the
   add-a-caret commands (`Editor/Keys/CaretCommands.cs`, resolved by name at
   load, compared by GUID/ID in `Exec`) and a single selection made under
-  that flag starts the session too. Blockwise visual is never taken for a
-  gesture: its ragged-`$` draw uses the broker itself. `.` falls back to
+  that flag starts the session too. From a plain caret in normal mode (and
+  repeated in the session it started) those two commands are VSNeo's own
+  instead (`TryCaretCommand`): whole words, as `*` matches
+  (`Editor/Cursor/WholeWordMatches.cs`, unit-tested) - Visual Studio's match
+  text, so `CreateDucks` took `ScenarioCreateDucks` too. With an explicit
+  selection they stay Visual Studio's. While a session is live the user's
+  insert mappings stand down (`InsertKeyDecision.ShouldClaimInsertMap`, both
+  key paths): a hard-mode `imap <right> <esc><right>` left insert on the very
+  key that collapses the selections to their ends, dropping every caret.
+  Blockwise visual is never taken for a gesture: its ragged-`$` draw uses
+  the broker itself. `.` falls back to
   native for such a session (`dr.visual`), and a macro does not record it.
 - `$` in blockwise visual runs to the end of every line. The companion reads
   that state off `curswant == v:maxcol` and flags it in `vsneo_state`;

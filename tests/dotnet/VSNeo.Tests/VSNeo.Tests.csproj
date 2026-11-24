@@ -43,6 +43,7 @@
     <Compile Include="..\..\..\VSNeo_Extension\Editor\Cursor\TrailMotionRules.cs" Link="Linked\TrailMotionRules.cs" />
     <Compile Include="..\..\..\VSNeo_Extension\Editor\Cursor\CursorStyleDecision.cs" Link="Linked\CursorStyleDecision.cs" />
     <Compile Include="..\..\..\VSNeo_Extension\Editor\InsertUndoGroup.cs" Link="Linked\InsertUndoGroup.cs" />
+    <Compile Include="..\..\..\VSNeo_Extension\Editor\Cursor\WholeWordMatches.cs" Link="Linked\WholeWordMatches.cs" />
     <Compile Include="..\..\..\external\Seeky\vs2026\SeekyVS\FuzzyMatcher.cs" Link="Linked\FuzzyMatcher.cs" />
     <Compile Include="..\..\..\VSNeo.Seeky\LineSearch.cs" Link="Linked\LineSearch.cs" />
     <!-- Globbed: the client is split into partials and the tests compile it. -->

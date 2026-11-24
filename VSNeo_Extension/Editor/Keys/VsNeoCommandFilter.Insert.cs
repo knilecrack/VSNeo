@@ -101,7 +101,9 @@ internal sealed partial class VsNeoCommandFilter
         }
 
         var keys = CmdLineKeyFor(group, id);
-        if (keys == null || !session.State.IsInsertMapped(keys))
+        if (keys == null || !InsertKeyDecision.ShouldClaimInsertMap(
+                mode, true, false, session.State.IsInsertMapped(keys),
+                _cursorSync?.MultiCaretSessionActive == true))
         {
             return false;
         }

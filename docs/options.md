@@ -333,7 +333,25 @@ mode.
 |---|---|
 | Search matches | Search with `/` or `*`, then call `vsneo.multi_caret()` (no default key; map it, e.g. `<leader>mc`). Every match is selected, so typing replaces them; `vsneo.multi_caret('start')` / `('end')` put an empty caret before / after each instead. |
 | Visual block | `<C-v>`, select the column, then `I` (insert at the block's left edge), `A` (append after its right edge; short lines are padded with spaces as in Vim, and after `$` every line's end is used) or `c` (delete the block, insert in its place). Every line gets a caret, so the typing shows on all of them as you type, not only after `<Esc>`. Lines that end before the block are skipped by `I` and `c`, as in Vim. |
-| Visual Studio's gestures | Ctrl+Alt+click, Shift+Alt+`.` (add the next match of the word or selection), Shift+Alt+`;` (all matches), Shift+Alt+arrows (a column of carets), Alt+drag (box). In normal or visual mode these used to collapse back to one caret; now they start the same insert session. In insert mode they always worked. |
+| Visual Studio's gestures | Ctrl+Alt+click, Shift+Alt+`.` (add the next match), Shift+Alt+`;` (all matches), Shift+Alt+arrows (a column of carets), Alt+drag (box). In normal or visual mode these used to collapse back to one caret; now they start the same insert session. In insert mode they always worked. |
+
+**Whole words.** Started from a plain caret in normal mode, Shift+Alt+`.` and
+Shift+Alt+`;` match the word under the caret as `*` does: `CreateDucks` does
+not catch `ScenarioCreateDucks` or `CreateDucksAsync`. The first Shift+Alt+`.`
+selects the word, each further press adds the next whole-word match (wrapping
+at the end of the file); Shift+Alt+`;` takes all of them. With an explicit
+selection - visual mode, a mouse drag - they are Visual Studio's own and match
+the selected text anywhere, so a fragment can still be matched on purpose.
+
+**Keep the word, add to it.** The matches are selected, so typing replaces
+them. To add instead, move first: `Right` collapses every selection to its
+end, `Left` to its start, `End` / `Home` go to each line's end / start; then
+type. `Shift+Alt+;`, `Right`, `Async`, `<Esc>` turns every `CreateDucks` into
+`CreateDucksAsync`. Your own insert mappings on these keys (a hard-mode
+`imap <right> <esc><right>`) stand down while several carets are live - they
+would leave insert and drop the carets - and apply again after `<Esc>`. A
+`:Sethandler <key> i:vim` still wins. For search matches,
+`vsneo.multi_caret('end')` places the carets after each match directly.
 
 | Option | Default | |
 |---|---|---|

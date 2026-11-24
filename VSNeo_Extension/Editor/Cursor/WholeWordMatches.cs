@@ -1,0 +1,100 @@
+using System.Collections.Generic;
+
+namespace VSNeo_Extension.Editor;
+
+/// <summary>
+/// Whole-word occurrences of an identifier, for Shift+Alt+. / Shift+Alt+;
+/// started from a plain caret: the word under the caret, matched as Vim's *
+/// matches it (\&lt;word\&gt;), never inside a longer identifier. Visual
+/// Studio's own commands match text, so CreateDucks also caught
+/// ScenarioCreateDucks and CreateDucksAsync. Word characters are letters,
+/// digits and _, an identifier's; matching is ordinal. Pure, unit-tested.
+/// </summary>
+internal static class WholeWordMatches
+{
+    public static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+
+    /// <summary>
+    /// The word at <paramref name="offset"/>: the one the character there
+    /// belongs to, else the one just before (a caret right after a word).
+    /// False when neither side is a word character.
+    /// </summary>
+    public static bool WordAt(string text, int offset, out int start, out int length)
+    {
+        start = length = 0;
+        int at = offset < text.Length && IsWordChar(text[offset]) ? offset
+            : offset > 0 && offset <= text.Length && IsWordChar(text[offset - 1]) ? offset - 1
+            : -1;
+        if (at < 0)
+        {
+            return false;
+        }
+
+        int s = at, e = at + 1;
+        while (s > 0 && IsWordChar(text[s - 1]))
+        {
+            s--;
+        }
+
+        while (e < text.Length && IsWordChar(text[e]))
+        {
+            e++;
+        }
+
+        start = s;
+        length = e - s;
+        return true;
+    }
+
+    /// <summary>Start offsets of every whole-word occurrence, in order.</summary>
+    public static List<int> All(string text, string word)
+    {
+        var found = new List<int>();
+        if (word.Length == 0)
+        {
+            return found;
+        }
+
+        for (int i = text.IndexOf(word, System.StringComparison.Ordinal); i >= 0;
+             i = text.IndexOf(word, i + 1, System.StringComparison.Ordinal))
+        {
+            if (IsWhole(text, i, word.Length))
+            {
+                found.Add(i);
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// The first whole-word occurrence starting after <paramref name="after"/>,
+    /// wrapping to the top, that is not in <paramref name="taken"/>; -1 when
+    /// every occurrence is taken.
+    /// </summary>
+    public static int Next(string text, string word, int after, ICollection<int> taken)
+    {
+        var all = All(text, word);
+        foreach (int i in all)
+        {
+            if (i > after && !taken.Contains(i))
+            {
+                return i;
+            }
+        }
+
+        foreach (int i in all)
+        {
+            if (i <= after && !taken.Contains(i))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool IsWhole(string text, int start, int length) =>
+        (start == 0 || !IsWordChar(text[start - 1]))
+        && (start + length >= text.Length || !IsWordChar(text[start + length]));
+}

@@ -200,7 +200,8 @@ internal sealed partial class VsNeoKeyProcessor
                 // the user's own named-key insert mappings are claimed.
                 if (encoded != null
                     && InsertKeyDecision.ShouldClaimInsertMap(
-                        mode, true, forceVim, session.State.IsInsertMapped(encoded)))
+                        mode, true, forceVim, session.State.IsInsertMapped(encoded),
+                        _cursorSync.MultiCaretSessionActive))
                 {
                     Log.Key("  -> insert map/handler " + encoded);
                     _cursorSync.SyncCaretToNvim(force: true);

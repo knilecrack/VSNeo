@@ -128,12 +128,34 @@ dr_finish_multi = function(change, multi, origin)
   if not ok then vim.notify('VSNeo: multi-edit failed: ' .. tostring(err), vim.log.levels.WARN) end
 end
 
--- vsneo.multi_caret(where): a Visual Studio caret on every match of @/, then
--- insert mode. Insert typing is Visual Studio's, so it lands at every caret
--- as it is typed, IntelliSense included - no replay. nvim only finds the
--- matches; the extension places the selections (vsneo_multi_carets:
--- [primary index, flat {row, start byte, end byte} per match], 0-based, end
--- exclusive) and drops them when insert mode ends.
+-- Multi-caret insert sessions. Every way of getting several carets - the
+-- matches of @/ (vsneo.multi_caret), a blockwise visual I / A / c
+-- (vsneo.block_carets), Visual Studio's own gestures (vsneo.vs_carets) -
+-- ends the same way: nvim in insert mode, Visual Studio's carets placed,
+-- and Visual Studio's typing landing at all of them, IntelliSense included.
+-- <Esc> ends the session and the extension drops the extra carets.
+--
+-- vsneo_multi_carets is [primary index, flat {row, start byte, end byte,
+-- pad} per caret], 0-based, end exclusive. pad 0: the span as is (a caret
+-- when empty, a selection typing replaces otherwise); pad > 0: that many
+-- spaces appended to the line first, the caret after them (A on a short
+-- line); pad -1: the span deleted first, the caret at its start (c). Those
+-- edits are made in Visual Studio: a deletion through nvim would arrive as
+-- a remote edit, and while one is pending typed text is routed through nvim,
+-- which has one cursor.
+--
+-- The text typed at the other carets never passes through this insert
+-- session, so '.' cannot replay it; marked like a visual-mode change, it
+-- falls back to native '.' instead of repeating a fraction. Macros do not
+-- record it either.
+local function begin_multi_carets(primary, flat)
+  dr.visual = true
+  if #flat > 0 then vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat) end
+  vim.cmd('startinsert')
+end
+
+-- vsneo.multi_caret(where): a Visual Studio caret on every match of @/.
+-- nvim only finds the matches; the extension places the selections.
 -- where: nil selects each match (typing replaces it), 'start' / 'end' put an
 -- empty caret before / after it.
 function _G.vsneo.multi_caret(where)
@@ -166,21 +188,124 @@ function _G.vsneo.multi_caret(where)
     flat[#flat + 1] = m.lnum - 1
     flat[#flat + 1] = s
     flat[#flat + 1] = e
+    flat[#flat + 1] = 0
     -- The primary caret (the one nvim's cursor follows): the match under the
     -- cursor, else the next one.
     if primary == nil and (m.lnum > cur[1] or (m.lnum == cur[1] and m.byteidx + #m.text > cur[2])) then
       primary = i - 1
     end
   end
-  -- The text typed at the other carets never passes through this insert
-  -- session, so '.' cannot replay it; marked like a visual-mode change, it
-  -- falls back to native '.' instead of repeating a fraction.
-  dr.visual = true
-  vim.rpcnotify(chan, 'vsneo_multi_carets', primary or 0, flat)
-  vim.cmd('startinsert')
+  begin_multi_carets(primary or 0, flat)
   vim.api.nvim_echo({ { ('multi-caret: %d matches'):format(count) } }, true, {})
+end
+
+-- vsneo.vs_carets(): Visual Studio already has the carets - Ctrl+Alt+click,
+-- Shift+Alt+. / ; , Shift+Alt+arrows - made in normal or visual mode, where
+-- typed keys are nvim's commands and the next cursor report would collapse
+-- them. The extension calls this to turn them into a session: out of
+-- visual, into insert, nothing to place.
+function _G.vsneo.vs_carets()
+  if vim.fn.mode():match('^[vVsS\22\19]') then vim.cmd('normal! \27') end
+  if vim.api.nvim_get_mode().mode ~= 'n' then return end
+  begin_multi_carets(0, {})
+end
+
+-- One character of a line at a byte offset (0-based): its length in bytes
+-- and its display width, a tab's measured from the column it starts at.
+local function cell(line, byte, vcol)
+  local n = vim.str_utf_end(line, byte + 1) + 1
+  local ch = line:sub(byte + 1, byte + n)
+  return n, math.max(1, vim.fn.strdisplaywidth(ch, vcol))
+end
+
+-- A line's part of a block spanning display columns [left, right], 1-based
+-- and inclusive: the first byte of the first character reaching into it and
+-- the byte after the last one starting in it (nil when the line ends before
+-- the block), and the line's whole display width.
+local function block_span(line, left, right)
+  local byte, vcol, first, after = 0, 0, nil, nil
+  while byte < #line do
+    local n, w = cell(line, byte, vcol)
+    if vcol + 1 > right then break end
+    if first == nil and vcol + w >= left then first = byte end
+    if first ~= nil then after = byte + n end
+    byte, vcol = byte + n, vcol + w
+  end
+  return first, after, vim.fn.strdisplaywidth(line)
+end
+
+-- vsneo.block_carets(key): blockwise visual I, A or c with a Visual Studio
+-- caret on every line of the block, so the typing shows on all of them as
+-- it happens and IntelliSense works - nvim's own block insert copies the
+-- text to the other lines only at <Esc>, and the text typed here never
+-- reaches nvim as keys at all. Vim's rules for the lines: I skips lines that
+-- end before the block; A appends after the block, padding short lines with
+-- spaces, or at every line's end after $; c deletes the block and inserts
+-- in its place, skipping short lines.
+function _G.vsneo.block_carets(key)
+  local v, c = vim.fn.getpos('v'), vim.fn.getcurpos()
+  local to_eol = c[5] == vim.v.maxcol
+  local first_line, last_line = math.min(v[2], c[2]), math.max(v[2], c[2])
+  -- The block's columns, from its two corners: each corner character's
+  -- first and last display column.
+  local function corner(pos)
+    local line = vim.fn.getline(pos[2])
+    local byte = math.max(0, pos[3] - 1)
+    local before = vim.fn.strdisplaywidth(line:sub(1, byte))
+    local _, w = cell(line, byte, before)
+    return before + 1, before + w
+  end
+  local vl, vr = corner(v)
+  local cl, cr = corner(c)
+  local left, right = math.min(vl, cl), math.max(vr, cr)
+
+  local flat = {}
+  for lnum = first_line, last_line do
+    local line = vim.fn.getline(lnum)
+    local first, after, width = block_span(line, left, right)
+    local row = lnum - 1
+    if key == 'A' then
+      if to_eol then
+        vim.list_extend(flat, { row, #line, #line, 0 })
+      elseif width >= right and after ~= nil then
+        vim.list_extend(flat, { row, after, after, 0 })
+      else
+        vim.list_extend(flat, { row, #line, #line, right - width })
+      end
+    elseif first ~= nil then
+      if key == 'I' then
+        vim.list_extend(flat, { row, first, first, 0 })
+      else -- c
+        vim.list_extend(flat, { row, first, to_eol and #line or after, -1 })
+      end
+    end
+  end
+
+  vim.cmd('normal! \27')
+  if #flat == 0 then
+    vim.api.nvim_echo({ { 'block: no line reaches into the block', 'WarningMsg' } }, true, {})
+    return
+  end
+  -- Vim leaves the cursor at the block's top left; the first caret is the
+  -- primary, the one nvim's cursor follows.
+  vim.api.nvim_win_set_cursor(0, { flat[1] + 1, flat[2] })
+  begin_multi_carets(0, flat)
+end
+
+-- I, A and c in blockwise visual become block_carets; in charwise and
+-- linewise visual they stay Vim's own. A mapping the rc made on any of
+-- them wins, and vim.g.vsneo_block_carets = false keeps nvim's block insert.
+if vim.g.vsneo_block_carets ~= false then
+  for _, key in ipairs({ 'I', 'A', 'c' }) do
+    if vim.fn.maparg(key, 'x') == '' then
+      vim.keymap.set('x', key, function()
+        if vim.fn.mode() ~= '\22' then return key end
+        return '<Cmd>lua vsneo.block_carets("' .. key .. '")<CR>'
+      end, { expr = true, desc = 'VSNeo: block ' .. key .. ' with a caret per line' })
+    end
+  end
 end
 
 -- The extension checks this after nvim_exec_lua: bump it together with
 -- Nvim/NvimProtocol.cs when the rpcnotify/rpcrequest contract changes.
-return 2
+return 3

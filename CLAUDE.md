@@ -118,6 +118,7 @@ every consumer.
       Editor/Keys/InsertKeyDecision.cs          insert-mode claim/routing predicates, pure, unit-tested
       Editor/Keys/PasteDecision.cs              the Paste command's two gestures, pure, unit-tested
       Editor/Keys/IntelliSenseGate.cs            is VS's own UI owed this keystroke?
+      Editor/Keys/CaretCommands.cs              VS's add-a-caret commands, resolved by name, matched in Exec
       Editor/Keys/KeyEncoder.cs       WPF keys -> nvim notation
       Editor/BufferMirror.cs     VS -> nvim: one nvim buffer per document, edits as spans; Registry.cs keeps
                                  the one-writer rule and buffer creation, Verify.cs the drift repair,
@@ -126,7 +127,8 @@ every consumer.
       Editor/Cursor/CursorSynchronizer.cs          both directions, off the key path; Selection.cs draws nvim's
                                             visual selection and hands VS selections back to nvim,
                                             Shape.cs the caret shape and brace-match suppression,
-                                            Apply.cs nvim's report onto the caret, Push.cs the caret back
+                                            Apply.cs nvim's report onto the caret, Push.cs the caret back,
+                                            MultiCaret.cs the multi-caret insert sessions
       Editor/ViewportSynchronizer.cs        grid size + topline, for <C-d>/H/M/L/zz; Capture.cs sends the
                                             view state, Scroll.cs applies nvim's reports, Follow.cs decides
                                             follow-scrolls and edge jumps, Folds.cs the collapsed-row arithmetic
@@ -707,20 +709,34 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   stay honest as earlier replays shift the buffer, and iterating a stored
   list instead of re-searching means a replacement that itself matches the
   pattern cannot loop. One-shot per arming; undo is per replay pass.
-- `vsneo.multi_caret(where)` is the other way to edit a match set: no
-  replay, Visual Studio's own multiple carets. The companion collects the
-  matches of `@/` with `matchbufline` (whole-line context, so `\zs` and
-  lookbehinds hold, and it reports a width where `searchpos` cannot for a
-  zero-width match; smartcase is applied by hand), sends them as
-  `vsneo_multi_carets` and runs `startinsert`. `CursorSynchronizer.MultiCaret.cs`
-  places one selection per match through the multi-selection broker once the
-  mode cache reads Insert - the notification and the mode push are separate
-  messages, and selections placed in normal mode are cleared by the next
-  caret pass - and `HoldForMultiCarets` keeps every caret pass off the view
-  until insert ends, when the ordinary `ResetSelection` drops the extra
-  carets. Typing is plain insert passthrough, one multi-span edit per key.
-  The entry must never delete through nvim (`cgn`): a pending remote edit
-  routes typed text through nvim, which has one cursor. `.` falls back to
+- Multiple carets are Visual Studio's, for the length of one insert
+  session: typing is plain insert passthrough, so it lands at every caret,
+  IntelliSense included, one multi-span edit per key. Three ways in, one
+  session (`Editor/Cursor/CursorSynchronizer.MultiCaret.cs`):
+  `vsneo.multi_caret(where)` (every match of `@/`, collected with
+  `matchbufline` - whole-line context, so `\zs` and lookbehinds hold, and a
+  width even for a zero-width match; smartcase applied by hand); blockwise
+  visual `I`/`A`/`c` (`vsneo.block_carets`, a caret per line by display
+  column, Vim's short-line rules); and Visual Studio's own gestures in
+  normal or visual mode (Ctrl+Alt+click, Shift+Alt+./;, Shift+Alt+arrows),
+  seen as `MultiSelectionSessionChanged` on the broker, which call
+  `vsneo.vs_carets()` to put nvim into insert. nvim-found carets arrive as
+  `vsneo_multi_carets` [primary, flat {row, start byte, end byte, pad}] and
+  wait for the mode cache to read Insert - the notification and the mode
+  push are separate messages, and selections placed in normal mode are
+  cleared by the next caret pass. Gesture carets are held while nvim gets
+  there (one second at most). `HoldForMultiCarets` then keeps every caret
+  pass off the view until insert ends, when the ordinary `ResetSelection`
+  drops the extras. A's padding (pad > 0) and c's deletion (pad -1) are made
+  Visual Studio-side in one edit after insert began, so `InsertUndoGroup`
+  takes them into the insert's one `u`; they must never go through nvim
+  (`cgn`, nvim's own block change): a pending remote edit routes typed text
+  through nvim, which has one cursor. Shift+Alt+. with no selection first
+  selects the word - a single selection - so the command filter flags the
+  add-a-caret commands (`Editor/Keys/CaretCommands.cs`, resolved by name at
+  load, compared by GUID/ID in `Exec`) and a single selection made under
+  that flag starts the session too. Blockwise visual is never taken for a
+  gesture: its ragged-`$` draw uses the broker itself. `.` falls back to
   native for such a session (`dr.visual`), and a macro does not record it.
 - `$` in blockwise visual runs to the end of every line. The companion reads
   that state off `curswant == v:maxcol` and flags it in `vsneo_state`;

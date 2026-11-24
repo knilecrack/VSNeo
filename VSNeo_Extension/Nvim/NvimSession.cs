@@ -145,7 +145,7 @@ internal sealed partial class NvimSession : IDisposable
         public int EndByte { get; }
     }
 
-    /// <summary>Raised on the RPC thread for vsneo_multi_carets: the primary match's index, then {row, startByte, endByte} per match.</summary>
+    /// <summary>Raised on the RPC thread for vsneo_multi_carets: the primary caret's index, then {row, startByte, endByte, pad} per caret.</summary>
     public event Action<int, int[]>? MultiCaretsRequested;
 
     /// <summary>Raised on the RPC thread for vsneo_range_action.</summary>

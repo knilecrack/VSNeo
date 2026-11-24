@@ -321,6 +321,29 @@ as you scroll; the chip's count is the only whole-buffer figure.
 |---|---|---|
 | `vim.g.vsneo_esc_closes_popup` | `false` | In insert mode, with a completion list or signature help open, Escape only closes the popup and you stay in insert; a second Escape leaves insert. Off, one Escape closes the popup and leaves insert together. Signature help stays open while you type arguments, so with this on, leaving insert inside a call's parentheses takes two presses. |
 
+## Multiple carets
+
+Several carets are Visual Studio's own: you type once and the text lands at
+every caret, IntelliSense, snippets and brace completion included. There are
+three ways to get them, and all three end the same way: nvim goes to insert
+mode, you type, and `<Esc>` drops the extra carets and returns to normal
+mode.
+
+| Way | How |
+|---|---|
+| Search matches | Search with `/` or `*`, then call `vsneo.multi_caret()` (no default key; map it, e.g. `<leader>mc`). Every match is selected, so typing replaces them; `vsneo.multi_caret('start')` / `('end')` put an empty caret before / after each instead. |
+| Visual block | `<C-v>`, select the column, then `I` (insert at the block's left edge), `A` (append after its right edge; short lines are padded with spaces as in Vim, and after `$` every line's end is used) or `c` (delete the block, insert in its place). Every line gets a caret, so the typing shows on all of them as you type, not only after `<Esc>`. Lines that end before the block are skipped by `I` and `c`, as in Vim. |
+| Visual Studio's gestures | Ctrl+Alt+click, Shift+Alt+`.` (add the next match of the word or selection), Shift+Alt+`;` (all matches), Shift+Alt+arrows (a column of carets), Alt+drag (box). In normal or visual mode these used to collapse back to one caret; now they start the same insert session. In insert mode they always worked. |
+
+| Option | Default | |
+|---|---|---|
+| `vim.g.vsneo_block_carets` | `true` | Blockwise visual `I` / `A` / `c` with a caret per line. `false` keeps nvim's own block insert, which shows the text on the first line only and copies it to the others at `<Esc>`. A mapping of yours on `I`, `A` or `c` in visual mode also wins. |
+
+`.` does not repeat a multi-caret insert (it falls back to nvim's own `.`),
+and a macro does not record one: the text typed at the other carets never
+passes through nvim as keys. One `u` undoes the whole insert, block padding
+and deletion included.
+
 ## Command output
 
 Output longer than three lines - `:map`, `:set all`, `:ls`, `:messages` -
@@ -554,7 +577,7 @@ From Lua, in mappings:
 | `vsneo.goto_cmd(name, args)` | The same, recording a jump first so `''` comes back. |
 | `vsneo.seeky(mode, query)` | Open the Seeky picker (modes as `:Seeky`), recording a jump first. Grep and symbol picks land on the match; others on the first non-blank. |
 | `vsneo.multi_edit()` | Arm a multi-edit: the next change (`cw`, `ciw`, ...) is replayed at every match of the last search. |
-| `vsneo.multi_caret(where)` | Put a Visual Studio caret on every match of the last search and enter insert mode: typing lands at all of them at once, IntelliSense included; `<Esc>` drops the extra carets. Matches are selected (typing replaces them); `'start'` / `'end'` put an empty caret before / after each instead. `\zs`/`\ze` narrow the match as in `/`. Up to 1000 matches, single-line; `.` and macros do not repeat it. |
+| `vsneo.multi_caret(where)` | Put a Visual Studio caret on every match of the last search and enter insert mode: typing lands at all of them at once, IntelliSense included; `<Esc>` drops the extra carets. Matches are selected (typing replaces them); `'start'` / `'end'` put an empty caret before / after each instead. `\zs`/`\ze` narrow the match as in `/`. Up to 1000 matches, single-line; `.` and macros do not repeat it. See [Multiple carets](#multiple-carets). |
 | `vsneo.jump()` | The labeled jump to any visible match that `s` runs (flash-style), for binding to another key. |
 | `vsneo.cmd_select(name)` | Run a command that changes the selection, then take that selection into nvim's visual mode: `Edit.ExpandSelection`, `Edit.SelectCurrentWord`, `Edit.SelectToDefinition`... |
 | `vsneo.operator(name)` | A Visual Studio command as a Vim operator. Returns the rhs for an `expr` mapping: `vim.keymap.set({ 'n', 'x' }, 'gs', vsneo.operator('Edit.SortLines'), { expr = true })`, then `gsap`, `gs3j`, visual `gs`. The range is selected in the editor, the command runs over it, and the selection collapses to its start. A blockwise visual selection (`<C-v>`) is passed as the plain range from its first to its last position, so the command acts on the whole lines in between, not on the block. |
@@ -586,6 +609,7 @@ Rebind any of these in your rc.
 | visual `+` / `-` | Expand the selection to the enclosing syntax node / shrink it back (`Edit.ExpandSelection` / `Edit.ContractSelection`, the language service's semantic selection, like nvim-treesitter's incremental selection). The new selection becomes nvim's visual selection. Only if your rc leaves them unmapped in visual mode. |
 | `gc{motion}`, `gcc`, visual `gc` | Comment or uncomment with Visual Studio (`Edit.CommentSelection`) as a real operator: `gcap`, `gc3j`, `gcc`. Counts and `.` work. Only if your rc leaves `gc` unmapped. |
 | `={motion}`, `==`, visual `=` | Format with the language service (`Edit.FormatSelection`) instead of nvim's `'indentexpr'`, which is not Roslyn's formatter: `=i{`, `==`, `=G`. Only if your rc leaves `=` unmapped. |
+| visual-block `I` / `A` / `c` | Insert / append / change with a Visual Studio caret on every line of the block, typing shown on all of them live ([Multiple carets](#multiple-carets)). Charwise and linewise visual keep Vim's own keys. Only if your rc leaves the keys unmapped in visual mode; `vim.g.vsneo_block_carets = false` turns it off. |
 | `<C-o>` / `<C-i>` (and `<Tab>`) | Visual Studio's navigate backward / forward |
 | `zf` | Create a fold (a real Visual Studio outlining region) |
 | `u` / `<C-r>` | Visual Studio's undo / redo (nvim's undo tree is not used). A change through insert mode undoes and redoes as one step, as in Vim: `c3wXYZ<Esc>` then `u` restores the three words. Ctrl+Z inside insert mode stays Visual Studio's own word-sized step. |

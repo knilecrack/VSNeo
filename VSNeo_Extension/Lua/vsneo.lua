@@ -4824,6 +4824,59 @@ dr_finish_multi = function(change, multi, origin)
   if not ok then vim.notify('VSNeo: multi-edit failed: ' .. tostring(err), vim.log.levels.WARN) end
 end
 
+-- vsneo.multi_caret(where): a Visual Studio caret on every match of @/, then
+-- insert mode. Insert typing is Visual Studio's, so it lands at every caret
+-- as it is typed, IntelliSense included - no replay. nvim only finds the
+-- matches; the extension places the selections (vsneo_multi_carets:
+-- [primary index, flat {row, start byte, end byte} per match], 0-based, end
+-- exclusive) and drops them when insert mode ends.
+-- where: nil selects each match (typing replaces it), 'start' / 'end' put an
+-- empty caret before / after it.
+function _G.vsneo.multi_caret(where)
+  local function warn(text)
+    vim.api.nvim_echo({ { 'multi-caret: ' .. text, 'WarningMsg' } }, true, {})
+  end
+  if vim.api.nvim_get_mode().mode ~= 'n' then return warn('normal mode only') end
+  local pat = vim.fn.getreg('/')
+  if pat == '' then return warn('no search pattern - search with / or * first') end
+  -- matchbufline sees the whole line (foo\zsbar keeps its context) and gives
+  -- each match's width, which searchpos cannot for a zero-width one. It
+  -- follows 'ignorecase' but not 'smartcase'; escapes (\S, \U) are not
+  -- uppercase letters to smartcase either.
+  if vim.o.ignorecase and vim.o.smartcase and pat:gsub('\\.', ''):find('%u') then
+    pat = '\\C' .. pat
+  end
+  local ok, found = pcall(vim.fn.matchbufline, vim.api.nvim_get_current_buf(), pat, 1, '$')
+  if not ok then return warn('invalid search pattern ' .. pat) end
+  if #found == 0 then return warn('no matches') end
+  -- ponytail: past 64 carets every keystroke is a whole-buffer resend
+  -- (BufferMirror.MaxSpansPerEdit). Fine for a rename, slow in a huge file;
+  -- lower this cap if it ever bites.
+  local count = math.min(#found, 1000)
+  local cur = vim.api.nvim_win_get_cursor(0)
+  local flat, primary = {}, nil
+  for i = 1, count do
+    local m = found[i]
+    local s, e = m.byteidx, m.byteidx + #m.text
+    if where == 'start' then e = s elseif where == 'end' then s = e end
+    flat[#flat + 1] = m.lnum - 1
+    flat[#flat + 1] = s
+    flat[#flat + 1] = e
+    -- The primary caret (the one nvim's cursor follows): the match under the
+    -- cursor, else the next one.
+    if primary == nil and (m.lnum > cur[1] or (m.lnum == cur[1] and m.byteidx + #m.text > cur[2])) then
+      primary = i - 1
+    end
+  end
+  -- The text typed at the other carets never passes through this insert
+  -- session, so '.' cannot replay it; marked like a visual-mode change, it
+  -- falls back to native '.' instead of repeating a fraction.
+  dr.visual = true
+  vim.rpcnotify(chan, 'vsneo_multi_carets', primary or 0, flat)
+  vim.cmd('startinsert')
+  vim.api.nvim_echo({ { ('multi-caret: %d matches'):format(count) } }, true, {})
+end
+
 -- The extension checks this after nvim_exec_lua: bump it together with
 -- Nvim/NvimProtocol.cs when the rpcnotify/rpcrequest contract changes.
 return 2

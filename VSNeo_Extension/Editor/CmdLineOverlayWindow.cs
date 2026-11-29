@@ -324,17 +324,7 @@ internal static partial class CmdLineOverlayWindow
             Content = root,
         };
 
-        // Owned by the shell's main window: correct z-order above Visual
-        // Studio (but not above other applications) and it dies with the
-        // shell. GetGlobalService needs the UI thread, which this is.
-        var interop = new WindowInteropHelper(window);
-        var shell = Package.GetGlobalService(typeof(SVsUIShell)) as IVsUIShell;
-        if (shell != null
-            && ErrorHandler.Succeeded(shell.GetDialogOwnerHwnd(out var owner))
-            && owner != IntPtr.Zero)
-        {
-            interop.Owner = owner;
-        }
+        // The owner is chosen per show (HostWindow), not here.
 
         // Without NOACTIVATE the first Show would pull keyboard focus out
         // of the editor and the next cmdline keystroke would go nowhere.
@@ -370,7 +360,7 @@ internal static partial class CmdLineOverlayWindow
     }
 
     /// <summary>
-    /// Top-center of the Visual Studio main window, a little below the
+    /// Top-center of the focused editor's window, a little below the
     /// title bar - where Ctrl+Q's popup sits. Recomputed per show; if the
     /// shell is dragged mid-cmdline the window catches up on the next one.
     /// </summary>
@@ -383,7 +373,22 @@ internal static partial class CmdLineOverlayWindow
             return;
         }
 
-        var owner = new WindowInteropHelper(window).Owner;
+        var interop = new WindowInteropHelper(window);
+        if (!s_visible)
+        {
+            // Owned by the window holding the focused editor: a document
+            // dragged out into its own floating window keeps the overlay
+            // over it. Owned by the main window instead, every show raised
+            // the main window (Windows lifts an owner with its owned
+            // window) over the floating one the user was searching in.
+            var host = HostWindow();
+            if (host != IntPtr.Zero)
+            {
+                interop.Owner = host;
+            }
+        }
+
+        var owner = interop.Owner;
         if (owner != IntPtr.Zero && GetWindowRect(owner, out var rect))
         {
             // GetWindowRect reports physical pixels; WPF positions windows in
@@ -412,6 +417,32 @@ internal static partial class CmdLineOverlayWindow
             window.Show();
             s_visible = true;
         }
+    }
+
+    /// <summary>
+    /// The top-level window of the focused text view (the main window, or a
+    /// floating document window), else the shell's dialog owner. Resolved
+    /// once per cmdline session, when the overlay first shows.
+    /// </summary>
+    private static IntPtr HostWindow()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var element = GetActiveView()?.VisualElement;
+        var top = element != null ? Window.GetWindow(element) : null;
+        if (top != null)
+        {
+            var handle = new WindowInteropHelper(top).Handle;
+            if (handle != IntPtr.Zero)
+            {
+                return handle;
+            }
+        }
+
+        var shell = Package.GetGlobalService(typeof(SVsUIShell)) as IVsUIShell;
+        return shell != null
+            && ErrorHandler.Succeeded(shell.GetDialogOwnerHwnd(out var owner))
+            ? owner
+            : IntPtr.Zero;
     }
 
     /// <summary>

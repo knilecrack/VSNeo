@@ -246,9 +246,16 @@ internal static partial class CmdLineOverlayWindow
         {
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(0, 0, 8, 0),
-            VerticalAlignment = VerticalAlignment.Center,
+            // Stays on the first row when a long line wraps under it.
+            VerticalAlignment = VerticalAlignment.Top,
         };
-        s_input = new TextBlock { TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
+        // Wrap, not NoWrap: a pasted 300-character line was clipped at the
+        // popup's edge, cursor included. Wrap (unlike WrapWithOverflow)
+        // also breaks a run with no spaces, and the window grows to fit
+        // (SizeToContent) up to s_popup's MaxHeight.
+        // ponytail: a line taller than MaxHeight clips; a ScrollViewer that
+        // keeps the cursor run in view if that ever matters.
+        s_input = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         var inputRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(s_prompt, Dock.Left);
         inputRow.Children.Add(s_prompt);

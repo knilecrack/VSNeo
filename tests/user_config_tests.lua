@@ -66,6 +66,7 @@ local lua = start('init', {
     'vim.g.plugin_saw_leader = vim.g.mapleader',
     "vim.keymap.set('n', 'K', '<Nop>', { desc = 'plugin K' })",
   },
+  ['cfg/vsneo/ftdetect/zzz.vim'] = { 'au BufNewFile,BufRead *.zzz setfiletype zzzft' },
   ['cfg/vsneo/after/plugin/late.vim'] = { 'let g:after_plugin = get(g:, "plugin_runs", 0)' },
   -- a plugin outside the config: what it maps is not the user asking
   ['plug/lua/fakeplug.lua'] = {
@@ -112,7 +113,16 @@ expect(lua('return vim.o.showtabline') == 0, "the config's showtabline survived 
 expect(lua('return vim.wo.winbar') == '', "the config's winbar survived the forced options")
 lua("vim.o.showtabline = 2; vim.wo.winbar = 'later'")
 expect(lua('return vim.o.showtabline') == 0 and lua('return vim.wo.winbar') == '',
-  'a live showtabline/winbar (a plugin config on VeryLazy) was not forced off')
+  'a live showtabline/winbar was not forced off')
+-- set inside an autocmd, where OptionSet does not fire: bufferline on VeryLazy
+lua([[vim.api.nvim_create_autocmd('User', { pattern = 'VeryLazy', once = true, callback = function()
+  vim.o.showtabline = 2; vim.wo.winbar = 'lazy' end })
+  vim.api.nvim_exec_autocmds('User', { pattern = 'VeryLazy' })]])
+expect(lua('return vim.o.showtabline') == 0 and lua('return vim.wo.winbar') == '',
+  'a showtabline/winbar set on VeryLazy (inside an autocmd) was not forced off')
+expect(lua([[local b = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_call(b, function() vim.cmd('doautocmd filetypedetect BufNewFile x.zzz') end)
+  return vim.bo[b].filetype]]) == 'zzzft', "the config's ftdetect/ was not loaded")
 expect(lua('return vim.g.init_saw_api') == true, 'vsneo.cmd did not exist when init.lua ran')
 expect(lua('return vim.g.init_required') == 42, "the config directory's lua/ is not requirable")
 expect(lua('return vim.g.legacy_ran') == vim.NIL, '~/.vsneorc.lua was read beside init.lua')

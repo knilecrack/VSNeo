@@ -34,7 +34,7 @@ internal static class NvimLaunch
         // its defaults and API exist, so the config can call vsneo.* and its
         // mappings win. The config directory is kept off the runtimepath
         // until then (HideConfigDirectory); the companion puts it back and
-        // sources its plugin/ and after/plugin/ after the init file, as
+        // sources its ftdetect/, plugin/ and after/plugin/ after the init file, as
         // Neovim does.
         // -i NONE keeps the default shada file out: every Visual Studio
         // instance runs its own nvim, and a shared shada leaks registers,

@@ -180,12 +180,24 @@ else
   end
 end
 
--- The config directory's plugin/ and after/plugin/ files, in Neovim's order:
--- after the init file. A plugin manager that loaded them already (lazy.nvim
--- sources the runtimepath's plugin files at setup) is not repeated.
+-- The config directory's ftdetect/, plugin/ and after/ twins, in Neovim's
+-- order: after the init file. Startup's filetype detection ran while the
+-- directory was hidden and loads only once, so its ftdetect files go into
+-- the filetypedetect group here. A plugin manager that loaded any of them
+-- already (lazy.nvim sources the runtimepath's plugin files at setup) is not
+-- repeated.
 do
   local sourced = {}
   for _, script in ipairs(vim.fn.getscriptinfo()) do sourced[norm(script.name)] = true end
+  vim.cmd('augroup filetypedetect')
+  for _, sub in ipairs({ 'ftdetect', 'after/ftdetect' }) do
+    for _, ext in ipairs({ 'vim', 'lua' }) do
+      for _, file in ipairs(vim.fn.globpath(config_dir, sub .. '/*.' .. ext, false, true)) do
+        if not sourced[norm(file)] then source_config(file, file) end
+      end
+    end
+  end
+  vim.cmd('augroup END')
   for _, sub in ipairs({ 'plugin', 'after/plugin' }) do
     for _, ext in ipairs({ 'vim', 'lua' }) do
       for _, file in ipairs(vim.fn.globpath(config_dir, sub .. '/**/*.' .. ext, false, true)) do

@@ -81,6 +81,18 @@ vim.api.nvim_create_autocmd('OptionSet', {
   pattern = { 'showtabline', 'winbar' },
   callback = no_window_chrome,
 })
+-- OptionSet does not fire for an option set inside another autocmd (they do
+-- not nest), and that is where plugins set these: bufferline in lazy's
+-- VeryLazy, dropbar and barbecue in BufWinEnter. Checked again once such an
+-- event is over.
+vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinNew', 'User' }, {
+  group = group,
+  callback = function(args)
+    if args.event ~= 'User' or args.match == 'VeryLazy' or args.match == 'LazyLoad' then
+      vim.schedule(no_window_chrome)
+    end
+  end,
+})
 vim.api.nvim_create_autocmd('OptionSet', {
   group = group,
   pattern = { 'cmdheight', 'laststatus' },

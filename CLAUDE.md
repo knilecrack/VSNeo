@@ -493,12 +493,15 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
    so a plugin's `setup()` called from init.lua carries init.lua's.
    The config directory is kept off the runtimepath during nvim's startup
    (`NvimLaunch.HideConfigDirectory`) and put back before the init file runs;
-   its `plugin/` and `after/plugin/` are sourced after it (unless a plugin
+   its `ftdetect/` (into `filetypedetect`: startup's detection ran while it was
+   hidden, and loads once), `plugin/` and `after/plugin/` are sourced after it (unless a plugin
    manager already did), as Neovim orders them - at startup they ran before
    init.lua's mapleader and before the companion's defaults. After sourcing,
    the companion also restores `packpath` (lazy.nvim resets it), closes floats
    the config opened and returns to the window it was in (lazy.nvim's install
-   view), forces `showtabline=0` and `winbar=` (a row each off nvim's window),
+   view), forces `showtabline=0` and `winbar=` (a row each off nvim's window;
+   also re-checked, scheduled, after BufWinEnter/WinNew/VeryLazy/LazyLoad,
+   since OptionSet does not fire inside another autocmd),
    and stops Treesitter again after the config's own FileType handlers. The
    default app name moves the data directory to `vsneo-data`, so the
    terminal's `nvim-data\site` (Treesitter parsers) is appended to the

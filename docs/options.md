@@ -74,7 +74,7 @@ in use.
 VSNeo sources the init file itself, after its own defaults: `vsneo.cmd()` and
 the rest of the API exist when your config runs, your mappings win over the
 defaults, and the [options VSNeo sets](#options-vsneo-sets-for-you) are applied
-again afterwards. The config directory's `plugin/` and `after/plugin/` files
+again afterwards. The config directory's `ftdetect/`, `plugin/` and `after/` files
 run after the init file, as in Neovim. `vim.g.vsneo` is `1` from the very
 start - guard on it as you would on `vim.g.vscode`:
 

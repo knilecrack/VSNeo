@@ -10,10 +10,12 @@
   leak into the companion's rc sourcing.
 
   nvim is located from -NvimPath, then VSNEO_NVIM_PATH, then PATH.
+  -Filter runs only the suites whose name starts with it (-Filter fold).
 #>
 [CmdletBinding()]
 param(
-  [string]$NvimPath
+  [string]$NvimPath,
+  [string]$Filter = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,7 +44,7 @@ $ran = 0
 $timeoutSeconds = 120
 Push-Location $root
 try {
-  foreach ($test in Get-ChildItem (Join-Path $PSScriptRoot '*_tests.lua')) {
+  foreach ($test in Get-ChildItem (Join-Path $PSScriptRoot "$Filter*_tests.lua")) {
     $ran++
     $proc = Start-Process -FilePath $NvimPath -NoNewWindow -PassThru `
       -ArgumentList @('--headless', '-u', 'NONE', '-i', 'NONE', '-l', $test.FullName)

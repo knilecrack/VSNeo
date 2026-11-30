@@ -105,10 +105,10 @@ Run all companion suites against real headless Neovim:
 pwsh tests\run-tests.ps1
 ```
 
-Run one suite from the repo root (`tests/helper.lua` loads `VSNeo_Extension/Lua/vsneo.lua` by relative path):
+Run only the suites whose name starts with a prefix (through the runner, so your own `~/.vsneorc` stays out):
 
 ```cmd
-nvim --headless -u NONE -i NONE -l tests\fold_tests.lua
+pwsh tests\run-tests.ps1 -Filter fold
 ```
 
 Run the SDK-independent C# tests, or one test:
@@ -136,7 +136,7 @@ dotnet format whitespace tests\dotnet\VSNeo.Tests\VSNeo.Tests.csproj --verify-no
 dotnet format whitespace tests\dotnet\VSNeo.Benchmarks\VSNeo.Benchmarks.csproj --verify-no-changes --exclude external
 ```
 
-`NvimWireTests` (real RPC attach/prime/input) and `SeekyEngineClientTests` (real engine) return early and count as passes unless `VSNEO_NVIM_PATH` and `SEEKY_ENGINE_PATH` are set. Publish the engine first with `dotnet publish SeekyEngine\SeekyEngine.csproj -c Release -r win-x64 -o <dir>`. Key routing, caret behavior, WPF UI, and viewport integration still require real VS + nvim: deploy with F5, exercise the affected behavior, and inspect `%TEMP%\vsneo.log`. For C# changes, add focused manual scenarios unless that stack is available.
+`NvimWireTests` (real RPC attach/prime/input) runs whenever it finds nvim (`VSNEO_NVIM_PATH`, `Program Files\Neovim\bin`, or `PATH`) and returns early, counting as a pass, only when it cannot. `SeekyEngineClientTests` (real engine) returns early the same way unless `SEEKY_ENGINE_PATH` names the executable: publish with `dotnet publish SeekyEngine\SeekyEngine.csproj -c Release -r win-x64 -o <dir>` and set it to `<dir>\seeky-engine.exe` (the folder alone skips silently). Key routing, caret behavior, WPF UI, and viewport integration still require real VS + nvim: deploy with F5, exercise the affected behavior, and inspect `%TEMP%\vsneo.log`. For C# changes, add focused manual scenarios unless that stack is available.
 
 ## Packaging and security
 

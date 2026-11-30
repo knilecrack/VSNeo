@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -14,7 +15,8 @@ namespace VSNeo_Extension.Editor;
 
 /// <summary>
 /// Vim's command line as a shell-level floating window - the Ctrl+Q
-/// (feature search) shape: top-center of the Visual Studio window, outside
+/// (feature search) shape: top-center of the focused editor's top-level
+/// window (the main window or a floating document window), outside
 /// any text view. Covers / and ? as well as :, so search gets the popup
 /// and the live match highlights at the same time.
 ///
@@ -248,6 +250,10 @@ internal static partial class CmdLineOverlayWindow
             Margin = new Thickness(0, 0, 8, 0),
             // Stays on the first row when a long line wraps under it.
             VerticalAlignment = VerticalAlignment.Top,
+            // An input() prompt can be any length. Unbounded, it took the
+            // whole row and the text, wrapping, broke one character per
+            // line; Show caps it at under half the row and it wraps too.
+            TextWrapping = TextWrapping.Wrap,
         };
         // Wrap, not NoWrap: a pasted 300-character line was clipped at the
         // popup's edge, cursor included. Wrap (unlike WrapWithOverflow)
@@ -368,8 +374,9 @@ internal static partial class CmdLineOverlayWindow
 
     /// <summary>
     /// Top-center of the focused editor's window, a little below the
-    /// title bar - where Ctrl+Q's popup sits. Recomputed per show; if the
-    /// shell is dragged mid-cmdline the window catches up on the next one.
+    /// title bar - where Ctrl+Q's popup sits. Recomputed per render; if
+    /// that window is dragged mid-cmdline the overlay catches up on the
+    /// next keystroke.
     /// </summary>
     private static void Show()
     {
@@ -396,27 +403,32 @@ internal static partial class CmdLineOverlayWindow
         }
 
         var owner = interop.Owner;
-        if (owner != IntPtr.Zero && GetWindowRect(owner, out var rect))
+        if (owner != IntPtr.Zero && GetWindowRect(owner, out var rect) && TryWorkArea(owner, out var work))
         {
-            // GetWindowRect reports physical pixels; WPF positions windows in
-            // device-independent units (1/96"). On a scaled display the two
-            // differ by the DPI factor, and unconverted the window lands
-            // off-center and oversized.
-            double scale = GetDpiForWindow(owner) / 96.0;
-            if (scale <= 0)
-            {
-                scale = 1;
-            }
+            // Placed in physical pixels, never through Left/Top: WPF converts
+            // those with the overlay's own DPI, and with the owner a floating
+            // window on a monitor scaled differently from the one the overlay
+            // last showed on, the overlay landed on the wrong monitor.
+            double ownerScale = Scale(owner);
+            double width = Math.Min(640, Math.Max(360, (rect.Right - rect.Left) / ownerScale * 0.5));
+            int widthPx = (int)(width * ownerScale);
+            int x = Clamp(rect.Left + ((rect.Right - rect.Left - widthPx) / 2), work.Left, work.Right - widthPx);
+            int y = Clamp(rect.Top + (int)((rect.Bottom - rect.Top) * 0.12), work.Top, work.Bottom);
 
-            double ownerWidth = (rect.Right - rect.Left) / scale;
-            double ownerHeight = (rect.Bottom - rect.Top) / scale;
+            // The first move carries the window onto the owner's monitor,
+            // where WPF rescales it; sizes then go in at that monitor's DPI.
+            var hwnd = interop.EnsureHandle();
+            MoveTo(hwnd, x, y);
+            double scale = Scale(hwnd);
+            window.Width = widthPx / scale;
+            s_prompt.MaxWidth = window.Width * 0.4;
 
-            double width = Math.Min(640, Math.Max(360, ownerWidth * 0.5));
-            window.Width = width;
-            s_popup.MaxHeight = ownerHeight * 0.6;
-
-            window.Left = (rect.Left / scale) + ((ownerWidth - width) / 2);
-            window.Top = (rect.Top / scale) + Math.Max(0, ownerHeight * 0.12);
+            // From the monitor, not the owner: a short floating window cut
+            // the wildmenu off at its selected row. Kept above the work
+            // area's bottom edge, with room for the chip and shadow.
+            double heightPx = Math.Min((work.Bottom - work.Top) * 0.6, work.Bottom - y - (40 * scale));
+            s_popup.MaxHeight = Math.Max(120, heightPx / scale);
+            MoveTo(hwnd, x, y);
         }
 
         if (!s_visible)
@@ -424,6 +436,33 @@ internal static partial class CmdLineOverlayWindow
             window.Show();
             s_visible = true;
         }
+    }
+
+    private static double Scale(IntPtr hwnd)
+    {
+        uint dpi = GetDpiForWindow(hwnd);
+        return dpi == 0 ? 1 : dpi / 96.0;
+    }
+
+    private static int Clamp(int value, int min, int max) => Math.Max(min, Math.Min(value, max));
+
+    private static bool TryWorkArea(IntPtr hwnd, out RECT work)
+    {
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+        bool ok = GetMonitorInfo(MonitorFromWindow(hwnd, MonitorDefaultToNearest), ref info);
+        work = info.rcWork;
+        return ok;
+    }
+
+    /// <summary>Skips the call when already there: Show runs per cmdline keystroke.</summary>
+    private static void MoveTo(IntPtr hwnd, int x, int y)
+    {
+        if (GetWindowRect(hwnd, out var at) && at.Left == x && at.Top == y)
+        {
+            return;
+        }
+
+        SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
     }
 
     /// <summary>

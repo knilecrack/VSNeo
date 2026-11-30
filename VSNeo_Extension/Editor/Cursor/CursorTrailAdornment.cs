@@ -99,10 +99,42 @@ internal sealed partial class CursorTrailAdornment
     // typing): a scroll then shifts the trail with the text (OnLayoutChanged).
     private bool _lineStep;
 
-    // When the last one-line step reached the effects (EmitVfx): steps
-    // closer together than RepeatMs are key repeat and fire no effects.
-    private const int RepeatMs = 100;
+    // Vertical scroll since the last frame, applied or dropped there.
+    private double _scrollY;
+
+    // The last move was a one-line step close behind the previous one: key
+    // repeat, which fires no effects (EmitVfx). _lastStepAt is when the last
+    // one-line step reached the caret.
+    private bool _repeatStep;
     private long _lastStepAt = long.MinValue / 2;
+
+    /// <summary>
+    /// Two steps closer than this are key repeat: half again the system's
+    /// repeat interval (KeyboardSpeed 0..31 runs about 2.5..30 per second),
+    /// never under 100 ms, so a hiccup between two repeats stays inside it.
+    /// </summary>
+    private static long RepeatWindowMs()
+    {
+        double perSecond = 2.5 + (SystemParameters.KeyboardSpeed * 27.5 / 31);
+        return Math.Max(100, (long)(1500 / perSecond));
+    }
+
+    private int ScreenLine(Microsoft.VisualStudio.Text.SnapshotPoint point)
+    {
+        // The caret's old position can be on an older snapshot (an edit moved it).
+        var current = _view.TextSnapshot;
+        if (point.Snapshot != current && point.Snapshot.TextBuffer == current.TextBuffer)
+        {
+            point = point.TranslateTo(current, Microsoft.VisualStudio.Text.PointTrackingMode.Negative);
+        }
+
+        var visual = _view.BufferGraph.MapUpToSnapshot(
+            point, Microsoft.VisualStudio.Text.PointTrackingMode.Negative,
+            Microsoft.VisualStudio.Text.PositionAffinity.Predecessor, _view.VisualSnapshot);
+        return visual.HasValue
+            ? _view.VisualSnapshot.GetLineNumberFromPosition(visual.Value.Position)
+            : point.GetContainingLine().LineNumber;
+    }
 
     public CursorTrailAdornment(IWpfTextView view, IEditorFormatMapService formatMapService)
     {
@@ -111,7 +143,7 @@ internal sealed partial class CursorTrailAdornment
         _focused = view.HasAggregateFocus;
 
         view.Caret.PositionChanged += OnCaretMoved;
-        view.VisualElement.PreviewMouseLeftButtonDown += OnMouseDown;
+        MousePress.Hook();
         view.LayoutChanged += OnLayoutChanged;
         view.LostAggregateFocus += OnLostFocus;
         view.GotAggregateFocus += OnGotFocus;
@@ -267,6 +299,10 @@ internal sealed partial class CursorTrailAdornment
             return;
         }
 
+        // Asked first, before any early return: the press's first caret
+        // move must claim it (the click), or the drag's first move would.
+        bool drag = _press.IsDrag();
+
         var state = State;
         if (!Enabled(state) || !_view.HasAggregateFocus)
         {
@@ -288,7 +324,6 @@ internal sealed partial class CursorTrailAdornment
         var oldLine = oldPoint.GetContainingLine();
         var newLine = newPoint.GetContainingLine();
         bool sameLine = oldLine.LineNumber == newLine.LineNumber;
-        _lineStep = Math.Abs(newLine.LineNumber - oldLine.LineNumber) <= 1;
 
         // A typed character: insert/replace mode, the caret one or two
         // columns further along the same line. Queued for the effects
@@ -312,7 +347,21 @@ internal sealed partial class CursorTrailAdornment
             return;
         }
 
-        bool drag = _press.IsDrag(); // on every real move, so the click is the first
+        // Screen rows, not buffer lines: j over a closed fold is one row.
+        _lineStep = Math.Abs(ScreenLine(newPoint) - ScreenLine(oldPoint)) <= 1;
+
+        // Key repeat (held j/k/w) is a step every repeat interval. Each fired
+        // a full effect burst, and through lines of different lengths every
+        // step also swings sideways to the line's end, so torpedo, pixiedust
+        // and sparks spawned along a 20-column path 30 times a second and
+        // piled into blobs. Stamped here, at caret time, not at frame time:
+        // a slow frame between two repeats must not break the quiet run.
+        long now = System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency;
+        _repeatStep = _lineStep && now - _lastStepAt < RepeatWindowMs();
+        if (_lineStep)
+        {
+            _lastStepAt = now;
+        }
 
         // Visual mode animates toward VisualBlockCaretAdornment's block
         // (see TryGetCaretCorners), not the caret at the selection's
@@ -398,21 +447,16 @@ internal sealed partial class CursorTrailAdornment
             return;
         }
 
-        // A one-line move that scrolls the view (held j at the edge, with
-        // its half-screen edge jump and smooth scroll) travels with the
-        // text: left on screen, the trail started from where the text used
-        // to be, and every repeat flew - and sprayed particles - across
-        // half the view. Real jumps (G, n) still fly on screen.
-        if (_lineStep)
-        {
-            _motion.Shift(e.OldViewState.ViewportLeft - e.NewViewState.ViewportLeft,
-                          e.OldViewState.ViewportTop - e.NewViewState.ViewportTop);
-        }
+        // Held for the frame (StepTrail), which decides whether the trail
+        // moves with it. Not decided here: nvim reports the scroll before
+        // the cursor, so this layout usually lands before the caret move
+        // that caused it, and _lineStep still describes the previous one.
+        // Vertical only: a sideways scroll after $ moved the origin
+        // thousands of pixels off screen.
+        _scrollY += e.OldViewState.ViewportTop - e.NewViewState.ViewportTop;
 
         RequestSnap();
     }
-
-    private void OnMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e) => _press.Begin();
 
     private void OnLostFocus(object sender, EventArgs e)
     {
@@ -444,7 +488,6 @@ internal sealed partial class CursorTrailAdornment
         StopFrames();
 
         _view.Caret.PositionChanged -= OnCaretMoved;
-        _view.VisualElement.PreviewMouseLeftButtonDown -= OnMouseDown;
         _view.LayoutChanged -= OnLayoutChanged;
         _view.LostAggregateFocus -= OnLostFocus;
         _view.GotAggregateFocus -= OnGotFocus;

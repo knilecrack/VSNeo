@@ -72,7 +72,7 @@ internal sealed class JumpBeacon
         _formatMapService = formatMapService;
 
         view.Caret.PositionChanged += OnCaretMoved;
-        view.VisualElement.PreviewMouseLeftButtonDown += OnMouseDown;
+        MousePress.Hook();
         view.LayoutChanged += OnLayoutChanged;
         view.GotAggregateFocus += OnGotFocus;
         view.Closed += OnClosed;
@@ -91,8 +91,12 @@ internal sealed class JumpBeacon
             return;
         }
 
+        // Asked first, before any early return: the press's first caret
+        // move must claim it (the click), or the drag's first move would.
+        bool drag = _press.IsDrag();
+
         var state = State;
-        if (!Enabled(state) || !_view.HasAggregateFocus)
+        if (drag || !Enabled(state) || !_view.HasAggregateFocus)
         {
             return;
         }
@@ -108,18 +112,15 @@ internal sealed class JumpBeacon
         int from = e.OldPosition.BufferPosition.GetContainingLine().LineNumber;
         int to = e.NewPosition.BufferPosition.GetContainingLine().LineNumber;
 
-        // A fast mouse drag crosses the jump threshold between two mouse
-        // moves; only the click itself is a jump the eye has to find.
-        // Asked on every move, small ones included, so the click is the first.
-        if (_press.IsDrag() || Math.Abs(to - from) < Math.Max(1, state.BeaconMinJump))
+        // A fast mouse drag (skipped above) crosses the jump threshold
+        // between two mouse moves; only the click is a jump to find.
+        if (Math.Abs(to - from) < Math.Max(1, state.BeaconMinJump))
         {
             return;
         }
 
         QueueFlash();
     }
-
-    private void OnMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e) => _press.Begin();
 
     private void OnGotFocus(object sender, EventArgs e)
     {
@@ -315,7 +316,6 @@ internal sealed class JumpBeacon
         _closed = true;
         Hide();
         _view.Caret.PositionChanged -= OnCaretMoved;
-        _view.VisualElement.PreviewMouseLeftButtonDown -= OnMouseDown;
         _view.LayoutChanged -= OnLayoutChanged;
         _view.GotAggregateFocus -= OnGotFocus;
         _view.Closed -= OnClosed;

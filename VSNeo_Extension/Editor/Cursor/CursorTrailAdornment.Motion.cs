@@ -9,6 +9,19 @@ internal sealed partial class CursorTrailAdornment
     /// <summary>One frame of the trail. Returns whether it is still moving.</summary>
     private bool StepTrail(double dt)
     {
+        // A one-line move that scrolled the view (held j at the edge, its
+        // half-screen edge jump, smooth scroll) travels with the text: left
+        // on screen, the trail started from where the text used to be and
+        // every repeat flew across half the view. Decided here, where the
+        // move that caused the scroll has arrived; real jumps (G, n, <C-d>)
+        // still fly on screen, and a scroll without a move snaps below.
+        double scrolled = _scrollY;
+        _scrollY = 0;
+        if (scrolled != 0 && _lineStep && (_caretMoved || _motion.IsMoving))
+        {
+            _motion.Shift(0, scrolled);
+        }
+
         if (!TryGetCaretCorners(out var target))
         {
             // Caret scrolled out of view or not laid out: nothing to draw
@@ -58,21 +71,9 @@ internal sealed partial class CursorTrailAdornment
     /// </summary>
     private void EmitVfx(Point[] target)
     {
-        // Key repeat (held j/k/w) is a step every ~33 ms. Each fired a full
-        // burst, and through lines of different lengths every step also
-        // swings sideways to the line's end, so the particle effects
-        // (torpedo, pixiedust, sparks) spawned along a 20-column path 30
-        // times a second and piled into blobs. A one-line step that follows
-        // the last one within RepeatMs fires nothing; the quiet run lasts
-        // as long as the key is held, and real jumps always fire.
-        long now = System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency;
-        bool repeat = _lineStep && now - _lastStepAt < RepeatMs;
-        if (_lineStep)
-        {
-            _lastStepAt = now;
-        }
-
-        if (repeat)
+        // Key repeat: the first step fires, the rest of the hold stays
+        // quiet (OnCaretMoved stamps it); real jumps always fire.
+        if (_repeatStep)
         {
             return;
         }

@@ -161,6 +161,7 @@ internal sealed partial class VsNeoCommandFilter
         }
 
         session.Input(keys);
+        KeyRepeat.Command(keys);
         Infrastructure.Log.Key("normal-mode key -> sent " + keys + " to nvim, mode was " + mode);
         return true;
     }

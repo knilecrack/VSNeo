@@ -98,26 +98,7 @@ internal sealed partial class CursorTrailAdornment
     // The last caret move stayed within one line of where it started (j, k,
     // typing): a scroll then shifts the trail with the text (OnLayoutChanged).
     private bool _lineStep;
-
-    // Vertical scroll since the last frame, applied or dropped there.
-    private double _scrollY;
-
-    // The last move was a one-line step close behind the previous one: key
-    // repeat, which fires no effects (EmitVfx). _lastStepAt is when the last
-    // one-line step reached the caret.
-    private bool _repeatStep;
-    private long _lastStepAt = long.MinValue / 2;
-
-    /// <summary>
-    /// Two steps closer than this are key repeat: half again the system's
-    /// repeat interval (KeyboardSpeed 0..31 runs about 2.5..30 per second),
-    /// never under 100 ms, so a hiccup between two repeats stays inside it.
-    /// </summary>
-    private static long RepeatWindowMs()
-    {
-        double perSecond = 2.5 + (SystemParameters.KeyboardSpeed * 27.5 / 31);
-        return Math.Max(100, (long)(1500 / perSecond));
-    }
+    private double _lastBlockTop = double.NaN; // the visual block's last row, for OnVisualCursorMoved
 
     private int ScreenLine(Microsoft.VisualStudio.Text.SnapshotPoint point)
     {
@@ -350,18 +331,6 @@ internal sealed partial class CursorTrailAdornment
         // Screen rows, not buffer lines: j over a closed fold is one row.
         _lineStep = Math.Abs(ScreenLine(newPoint) - ScreenLine(oldPoint)) <= 1;
 
-        // Key repeat (held j/k/w) is a step every repeat interval. Each fired
-        // a full effect burst, and through lines of different lengths every
-        // step also swings sideways to the line's end, so torpedo, pixiedust
-        // and sparks spawned along a 20-column path 30 times a second and
-        // piled into blobs. Stamped here, at caret time, not at frame time:
-        // a slow frame between two repeats must not break the quiet run.
-        long now = System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency;
-        _repeatStep = _lineStep && now - _lastStepAt < RepeatWindowMs();
-        if (_lineStep)
-        {
-            _lastStepAt = now;
-        }
 
         // Visual mode animates toward VisualBlockCaretAdornment's block
         // (see TryGetCaretCorners), not the caret at the selection's
@@ -428,6 +397,17 @@ internal sealed partial class CursorTrailAdornment
             return;
         }
 
+        // In V mode Visual Studio's caret sits at the selection's end and
+        // often does not move at all, so OnCaretMoved's _lineStep can be
+        // stale: measure the step on the block itself (view coordinates,
+        // so a closed fold is one row).
+        var block = VisualBlockCaretAdornment.For(_view);
+        if (block != null && block.TryGetDrawnRect(out var rect))
+        {
+            _lineStep = Math.Abs(rect.Top - _lastBlockTop) < rect.Height * 1.5;
+            _lastBlockTop = rect.Top;
+        }
+
         _caretMoved = true;
         StartFrames();
     }
@@ -447,13 +427,21 @@ internal sealed partial class CursorTrailAdornment
             return;
         }
 
-        // Held for the frame (StepTrail), which decides whether the trail
-        // moves with it. Not decided here: nvim reports the scroll before
-        // the cursor, so this layout usually lands before the caret move
-        // that caused it, and _lineStep still describes the previous one.
-        // Vertical only: a sideways scroll after $ moved the origin
-        // thousands of pixels off screen.
-        _scrollY += e.OldViewState.ViewportTop - e.NewViewState.ViewportTop;
+        // Held j at the view's edge scrolls (the half-screen edge jump,
+        // smooth scroll), and the trail, kept in viewport coordinates,
+        // started each repeat from where the text used to be: every step
+        // flew across half the view. While a key repeats, one-row steps
+        // travel with the text instead. Only while repeating: then every
+        // move is the same key's, so _lineStep describes this scroll's move
+        // even when nvim's scroll lands before its cursor. Real jumps (G, n,
+        // <C-d>) still fly on screen. Vertical only (a sideways scroll after
+        // $ is not the text moving under the cursor), and never for a layout
+        // that changed the text: deleting the top visible line re-bases
+        // ViewportTop with nothing scrolling.
+        if (_lineStep && KeyRepeat.Active && e.OldSnapshot == e.NewSnapshot)
+        {
+            _motion.Shift(0, e.OldViewState.ViewportTop - e.NewViewState.ViewportTop);
+        }
 
         RequestSnap();
     }

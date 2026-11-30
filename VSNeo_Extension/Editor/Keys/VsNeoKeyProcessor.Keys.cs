@@ -13,12 +13,16 @@ internal sealed partial class VsNeoKeyProcessor
     /// Named keys and modified chords: Esc, CR, arrows, &lt;C-w&gt;. Anything that
     /// has no character to speak of, or whose character would be wrong.
     /// </summary>
+    /// <summary>Ends a key-repeat run (KeyRepeat); never handles the key.</summary>
+    public override void PreviewKeyUp(KeyEventArgs args) => KeyRepeat.KeyUp();
+
     public override void PreviewKeyDown(KeyEventArgs args)
     {
         using var perf = Perf.Time("VsNeoKeyProcessor.PreviewKeyDown");
         // WPF key events arrive on the UI thread; SyncCaretToNvim requires
         // it, and stating it lets the analyzer prove the call below.
         ThreadHelper.ThrowIfNotOnUIThread();
+        KeyRepeat.KeyDown(args.IsRepeat); // two static writes, no I/O
         if (!VSNeoSettings.Enabled)
         {
             EnsureOverwriteOff();

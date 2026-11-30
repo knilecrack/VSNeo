@@ -9,19 +9,6 @@ internal sealed partial class CursorTrailAdornment
     /// <summary>One frame of the trail. Returns whether it is still moving.</summary>
     private bool StepTrail(double dt)
     {
-        // A one-line move that scrolled the view (held j at the edge, its
-        // half-screen edge jump, smooth scroll) travels with the text: left
-        // on screen, the trail started from where the text used to be and
-        // every repeat flew across half the view. Decided here, where the
-        // move that caused the scroll has arrived; real jumps (G, n, <C-d>)
-        // still fly on screen, and a scroll without a move snaps below.
-        double scrolled = _scrollY;
-        _scrollY = 0;
-        if (scrolled != 0 && _lineStep && (_caretMoved || _motion.IsMoving))
-        {
-            _motion.Shift(0, scrolled);
-        }
-
         if (!TryGetCaretCorners(out var target))
         {
             // Caret scrolled out of view or not laid out: nothing to draw
@@ -71,9 +58,12 @@ internal sealed partial class CursorTrailAdornment
     /// </summary>
     private void EmitVfx(Point[] target)
     {
-        // Key repeat: the first step fires, the rest of the hold stays
-        // quiet (OnCaretMoved stamps it); real jumps always fire.
-        if (_repeatStep)
+        // A held key (j/k/w, an arrow, typing) moves the cursor ~30 times a
+        // second, and each move fired a full burst; through lines of
+        // different lengths every step also swings sideways to the line's
+        // end, so torpedo, pixiedust and sparks piled into blobs. The press
+        // fires; its repeats stay quiet until the key comes up.
+        if (KeyRepeat.Active)
         {
             return;
         }

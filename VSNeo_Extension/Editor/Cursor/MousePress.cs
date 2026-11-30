@@ -15,7 +15,9 @@ namespace VSNeo_Extension.Editor;
 /// </summary>
 internal struct MousePress
 {
-    private static int s_presses;
+    // From 1: a fresh instance's _seen (0) must never match a press it has
+    // not seen, or the first move of a view's first press read as a drag.
+    private static int s_presses = 1;
     private static bool s_hooked;
 
     private int _seen;
@@ -26,6 +28,12 @@ internal struct MousePress
     /// </summary>
     public bool IsDrag()
     {
+        // A drag holds WPF mouse capture (the text view, or a margin selecting
+        // lines). A press in a native window is never counted by the hook
+        // below, and a jump it makes with the button still down (a
+        // double-click that navigates on its second press) is not a drag.
+        // The press is claimed first, captured or not: Visual Studio may move
+        // the caret for the click before it takes capture.
         if (Mouse.LeftButton != MouseButtonState.Pressed)
         {
             return false;
@@ -34,7 +42,7 @@ internal struct MousePress
         int press = s_presses;
         bool drag = _seen == press;
         _seen = press;
-        return drag;
+        return drag && Mouse.Captured != null;
     }
 
     /// <summary>
@@ -51,6 +59,7 @@ internal struct MousePress
         s_hooked = true;
         InputManager.Current.PreNotifyInput += (s, e) =>
         {
+            using var perf = Infrastructure.Perf.Time("MousePress.PreNotifyInput");
             if (e.StagingItem.Input is MouseButtonEventArgs m
                 && m.RoutedEvent == Mouse.PreviewMouseDownEvent
                 && m.ChangedButton == MouseButton.Left)

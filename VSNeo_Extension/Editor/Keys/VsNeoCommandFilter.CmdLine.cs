@@ -161,9 +161,24 @@ internal sealed partial class VsNeoCommandFilter
         }
 
         session.Input(keys);
-        KeyRepeat.Command(keys);
         Infrastructure.Log.Key("normal-mode key -> sent " + keys + " to nvim, mode was " + mode);
         return true;
+    }
+
+    /// <summary>
+    /// Feeds a navigation command to KeyRepeat, in every mode: a held arrow
+    /// in insert or replace repeats like one in normal mode. A press takes
+    /// exactly one of two doors - the priority claim, or Exec when that
+    /// declines - and each calls this once; a second call for the same
+    /// press would read as a repeat. Static writes only, no routing.
+    /// </summary>
+    private static void NoteNavigationKey(Guid group, uint id)
+    {
+        var keys = NormalModeKeyFor(group, id);
+        if (keys != null)
+        {
+            KeyRepeat.Command(keys);
+        }
     }
 
     /// <summary>

@@ -98,7 +98,15 @@ internal sealed partial class CursorTrailAdornment
     // The last caret move stayed within one line of where it started (j, k,
     // typing): a scroll then shifts the trail with the text (OnLayoutChanged).
     private bool _lineStep;
-    private double _lastBlockTop = double.NaN; // the visual block's last row, for OnVisualCursorMoved
+    // The visual block's last row, for OnVisualCursorMoved. NaN while there
+    // is none to step from: outside visual mode, or the block unmeasurable.
+    private double _lastBlockTop = double.NaN;
+
+    // The last caret move was a mouse drag's. On mouse-up the selection is
+    // handed to nvim, which answers with a visual selection, and the block
+    // drawn for it is where the drag already left the cursor - not a jump
+    // (see OnVisualCursorMoved). UI thread only.
+    private bool _dragHandOff;
 
     private int ScreenLine(Microsoft.VisualStudio.Text.SnapshotPoint point)
     {
@@ -112,9 +120,12 @@ internal sealed partial class CursorTrailAdornment
         var visual = _view.BufferGraph.MapUpToSnapshot(
             point, Microsoft.VisualStudio.Text.PointTrackingMode.Negative,
             Microsoft.VisualStudio.Text.PositionAffinity.Predecessor, _view.VisualSnapshot);
+        // -1 inside a collapsed region, where the point has no screen row:
+        // a buffer line number there is a different scale, and the caller
+        // would compare it with a row.
         return visual.HasValue
             ? _view.VisualSnapshot.GetLineNumberFromPosition(visual.Value.Position)
-            : point.GetContainingLine().LineNumber;
+            : -1;
     }
 
     public CursorTrailAdornment(IWpfTextView view, IEditorFormatMapService formatMapService)
@@ -180,6 +191,14 @@ internal sealed partial class CursorTrailAdornment
     {
         var from = _lastMode;
         _lastMode = mode;
+
+        // The live mode, not this change's: a quick <Esc>v can already have
+        // drawn the new session's block by the time this post runs.
+        if (State?.Mode != VimMode.Visual)
+        {
+            _lastBlockTop = double.NaN;
+        }
+
         if (from == mode || _closed || !_view.HasAggregateFocus)
         {
             return;
@@ -285,6 +304,19 @@ internal sealed partial class CursorTrailAdornment
         bool drag = _press.IsDrag();
 
         var state = State;
+
+        // Any other move outside visual mode (a key, a click) ends the wait
+        // for a hand-off. In visual mode the move can be the hand-off's own:
+        // applying nvim's selection may nudge the caret before the block is
+        // shown.
+        if (drag)
+        {
+            _dragHandOff = true;
+        }
+        else if (state?.Mode != VimMode.Visual)
+        {
+            _dragHandOff = false;
+        }
         if (!Enabled(state) || !_view.HasAggregateFocus)
         {
             // Costs nothing while off: no frames, just forget the old
@@ -308,8 +340,11 @@ internal sealed partial class CursorTrailAdornment
 
         // A typed character: insert/replace mode, the caret one or two
         // columns further along the same line. Queued for the effects
-        // (sparks) whether or not the trail animates in insert mode.
-        if (sameLine && (state!.Mode == VimMode.Insert || state.Mode == VimMode.Replace)
+        // (sparks) whether or not the trail animates in insert mode. Not a
+        // drag's moves - a slow drag along the line advances the same way -
+        // and not a held key's repeats: the press fires, as in EmitVfx.
+        if (!drag && !KeyRepeat.Active
+            && sameLine && (state!.Mode == VimMode.Insert || state.Mode == VimMode.Replace)
             && EffectsConfigured(state))
         {
             int advance = (newPoint.Position - newLine.Start.Position)
@@ -329,8 +364,9 @@ internal sealed partial class CursorTrailAdornment
         }
 
         // Screen rows, not buffer lines: j over a closed fold is one row.
-        _lineStep = Math.Abs(ScreenLine(newPoint) - ScreenLine(oldPoint)) <= 1;
-
+        int oldRow = ScreenLine(oldPoint);
+        int newRow = ScreenLine(newPoint);
+        _lineStep = oldRow >= 0 && newRow >= 0 && Math.Abs(newRow - oldRow) <= 1;
 
         // Visual mode animates toward VisualBlockCaretAdornment's block
         // (see TryGetCaretCorners), not the caret at the selection's
@@ -381,6 +417,8 @@ internal sealed partial class CursorTrailAdornment
     /// </summary>
     public void OnVisualCursorMoved()
     {
+        bool handOff = _dragHandOff;
+        _dragHandOff = false;
         if (_closed || !_motion.HasPosition)
         {
             return;
@@ -406,6 +444,22 @@ internal sealed partial class CursorTrailAdornment
         {
             _lineStep = Math.Abs(rect.Top - _lastBlockTop) < rect.Height * 1.5;
             _lastBlockTop = rect.Top;
+        }
+        else
+        {
+            _lineStep = false;
+            _lastBlockTop = double.NaN;
+        }
+
+        // The block of a selection the mouse just made: every drag-select
+        // ended in one burst from the selection's end to its last character.
+        // Snapped like the drag's own moves (OnCaretMoved).
+        if (handOff)
+        {
+            _motion.Forget();
+            _caretMoved = false;
+            StartFrames();
+            return;
         }
 
         _caretMoved = true;
@@ -450,6 +504,7 @@ internal sealed partial class CursorTrailAdornment
     {
         _focused = false;
         _caretMoved = false;
+        _lastBlockTop = double.NaN; // mode changes go untracked from here
         Settle(hide: true);
         _effects?.Clear();
         StopFrames();

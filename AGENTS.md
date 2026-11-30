@@ -11,7 +11,7 @@ Use this file for day-to-day work. Read `CLAUDE.md` for design rationale and det
 ## Stack and layout
 
 - Windows only; VS 2022 17.14+ and VS 2026 18.x; solution: `VSNeo.slnx`.
-- Shared build settings: `Directory.Build.props`. Style rules: `.editorconfig` (root; `VSNeo.Seeky/.editorconfig` carries that project's naming exception). No `global.json`: a pin picks SDK bands Visual Studio 2022's MSBuild cannot load; the Seeky engine's `net10.0` target already requires a .NET 10 SDK.
+- Shared build settings: `Directory.Build.props`. Style rules: `.editorconfig` (root; `VSNeo.Seeky/.editorconfig` carries that project's naming exception). No `global.json`: a pin picks SDK bands Visual Studio 2022's MSBuild cannot load. The extension build needs the .NET 10 SDK (it runs `dotnet publish` on `SeekyEngine`); the C# tests target .NET 8.
 - SDK-style VSIX: `VSNeo_Extension/VSNeo_Extension.csproj`, .NET Framework 4.7.2, C# 14, nullable enabled.
 - Neovim transport: hand-rolled msgpack-rpc over a Windows named pipe, never stdio or the MessagePack NuGet package.
 - `VSNeo_Extension/Nvim/`: RPC client/session, state hub, msgpack, and span encoding.
@@ -20,7 +20,7 @@ Use this file for day-to-day work. Read `CLAUDE.md` for design rationale and det
 - `VSNeo_Extension/Infrastructure/`: circuit breaker, process job, column mapping, settings, and logging.
 - `VSNeo.Seeky/`: embedded picker library; accesses the extension only through `ISeekyHost`.
 - `SeekyEngine/`: out-of-process .NET 10 fff search engine, published into the VSIX.
-- `external/Seeky/`: pinned submodule and the only source of shared Seeky files and `WebUI/index.html`. Never copy those files into other projects.
+- `external/Seeky/`: pinned submodule and the only source of shared Seeky files and `WebUI/index.html`. Never copy those files into other projects. It is required for every build: `git submodule update --init`.
 - `examples/`: sample `~/.vsneorc` and `~/.vsneorc.lua` configurations.
 - `src/VSNeo/`: abandoned, gitignored pre-migration project.
 
@@ -32,9 +32,10 @@ Use this file for day-to-day work. Read `CLAUDE.md` for design rationale and det
 - Never use `JoinableTaskFactory.Run`, `.Result`, or `.Wait()` in startup or key paths. Use `RunAsync`, dispatcher scheduling, or `SwitchToMainThreadAsync`.
 - Read `VSNeo_ExtensionPackage.Session` late; never capture it in a key-path constructor.
 - Fallback is a session-level circuit breaker, never a per-keystroke retry.
-- Insert-mode typing belongs to VS so IntelliSense, snippets, and brace completion work. Only `<Esc>`, `<C-w>`, `<C-o>`, opted-in named-key insert mappings, and named keys explicitly assigned by `:Sethandler ... i:vim` are claimed. Printable insert mappings cannot work.
+- Insert-mode typing belongs to VS so IntelliSense, snippets, and brace completion work. Only `<Esc>`, `<C-w>`, `<C-o>`, opted-in named-key insert mappings, and named keys explicitly assigned by `:Sethandler ... i:vim` reach nvim; `<C-n>`/`<C-p>` are intercepted but stay VS-side (completion). Printable insert mappings cannot work.
 - Ctrl+Alt(+Shift) and Shift+Alt chords pass through to VS (AltGr, VS commands, multi-caret, and box selection).
 - Both `VsNeoKeyProcessor` (WPF) and `VsNeoCommandFilter` (`IOleCommandTarget`) are required. They act only on `Document`-role views and stand down for VS-owned foreign focus such as Roslyn's rename dashboard.
+- `Editor/Keys/KeyPriorityTarget.cs` is the third interception point: a shell priority command target, because filters added after ours can consume `CANCEL` (Escape) and navigation commands first.
 - One nvim buffer per file path, shared across VS text buffers. VS edits use spans; remote line events are applied in VS undo transactions.
 - VS owns the visible document. Follow nvim-initiated switches only to real files; snap back from scratch, directory, or missing targets. Drop mismatched cursor/scroll reports while buffers disagree.
 - Fold boundaries come from VS outlining; open/closed state synchronizes both ways. `zf` creates a real VS region through `UserFoldTagger`.
@@ -43,7 +44,7 @@ Use this file for day-to-day work. Read `CLAUDE.md` for design rationale and det
 ## Configuration and Seeky
 
 - The companion sources `~/.vsneorc`, then `~/.vsneorc.lua`, then reasserts sync-critical options. Use Lua mappings when `desc`/which-key labels matter.
-- The companion lives in `VSNeo_Extension/Lua/vsneo/*.lua`; `Lua/vsneo.lua` is generated from them in filename order. Edit a module, run `pwsh VSNeo_Extension/Lua/build-vsneo.ps1`, and never edit the bundle: the build and CI reject a stale one.
+- The companion lives in `VSNeo_Extension/Lua/vsneo/*.lua`; `Lua/vsneo.lua` is generated from them in filename order. Edit a module, run `pwsh VSNeo_Extension/Lua/build-vsneo.ps1` (or `-Check` to verify only), and never edit the bundle: the build and CI reject a stale one.
 - `:Vsc Some.Command` runs a VS command; `:Vsclist` opens Seeky's `vscommands` picker and `:Sethandler` selects key ownership. `:VSNeoToggle` disables input without stopping the mirrors. Default `<C-o>`/`<C-i>` use VS navigation history.
 - Tools > Options > VSNeo owns the enable switch, the Neovim path (empty: `VSNEO_NVIM_PATH`, then `PATH`) and relative line numbers. Tools > VSNeo: Diagnostics and `:VSNeoInfo` print the resolved settings; Tools > VSNeo: Restart Neovim retries a failed start while no document is attached.
 - Solution Explorer Vim navigation is off by default in Tools Options. `SolutionExplorerVim` handles only the focused tool window, uses `UIHierarchy`/`IVsUIHierarchyWindow`, and leaves search and inline text input to VS.
@@ -54,15 +55,18 @@ Use this file for day-to-day work. Read `CLAUDE.md` for design rationale and det
 
 ## Build, run, and debug
 
-Requires the Visual Studio extension development workload.
+Requires the Visual Studio extension development workload, the .NET 10 SDK, and an initialized `external/Seeky` submodule. Build from a *Developer Command Prompt* (`msbuild` is not on a plain shell's `PATH`):
 
 ```cmd
+git submodule update --init
 msbuild VSNeo.slnx -restore -p:Configuration=Debug
 ```
 
 Output: `VSNeo_Extension\bin\Debug\net472\VSNeo_Extension.vsix`.
 
-`dotnet build` is not sufficient for the VSIX. Deploy locally with **F5**, not command-line MSBuild or VSIXInstaller; otherwise the experimental instance can load an older build.
+`VSNeo.slnx` contains only the extension and `VSNeo.Seeky`; `SeekyEngine` is published by a build target, and the test projects are built directly.
+
+`dotnet build` is not sufficient for the VSIX. Deploy locally with **F5**; command-line MSBuild does not install, so the experimental instance can load an older build. To test in your normal Visual Studio instead, run `pwsh install-local.ps1` (Visual Studio must be closed; `-Instance 2022`, `-Configuration Debug`, `-NoBuild` are available). It does the VSIXInstaller + `devenv /updateconfiguration` pair that VSIXInstaller alone does not.
 
 If nvim is not on `PATH`:
 
@@ -101,10 +105,17 @@ Run all companion suites against real headless Neovim:
 pwsh tests\run-tests.ps1
 ```
 
-Run the SDK-independent C# tests:
+Run one suite from the repo root (`tests/helper.lua` loads `VSNeo_Extension/Lua/vsneo.lua` by relative path):
+
+```cmd
+nvim --headless -u NONE -i NONE -l tests\fold_tests.lua
+```
+
+Run the SDK-independent C# tests, or one test:
 
 ```cmd
 dotnet test tests\dotnet\VSNeo.Tests
+dotnet test tests\dotnet\VSNeo.Tests --filter FullyQualifiedName~MsgPack
 ```
 
 Benchmark hot paths when changing them:
@@ -115,7 +126,9 @@ dotnet run -c Release --project tests\dotnet\VSNeo.Benchmarks -- --filter '*' --
 
 The Lua runner isolates HOME/USERPROFILE and finds nvim via `-NvimPath`, `VSNEO_NVIM_PATH`, or `PATH`. Copy `tests/helper.lua` patterns for new `tests/*_tests.lua` suites. Extend Lua tests for companion changes.
 
-Formatting is gated in CI over the solution and both test projects; run the same before pushing, from the repo root (`--exclude` resolves against the current folder and skips every file outside it):
+The test and benchmark projects compile extension sources through explicit `<Compile Include>` links. When you move or split a file, update both `.csproj` files; CI builds the benchmarks to catch a missed link.
+
+Formatting is gated in CI over the solution and both test projects; run the same from the repo root before pushing (`--exclude` resolves against the current folder and skips every file outside it). CI restores each project first and passes `--no-restore`:
 
 ```cmd
 dotnet format whitespace VSNeo.slnx --verify-no-changes --exclude external
@@ -123,7 +136,7 @@ dotnet format whitespace tests\dotnet\VSNeo.Tests\VSNeo.Tests.csproj --verify-no
 dotnet format whitespace tests\dotnet\VSNeo.Benchmarks\VSNeo.Benchmarks.csproj --verify-no-changes --exclude external
 ```
 
-`NvimWireTests` exercises the real RPC attach/prime/input path. Key routing, caret behavior, WPF UI, and viewport integration still require real VS + nvim: deploy with F5, exercise the affected behavior, and inspect `%TEMP%\vsneo.log`. For C# changes, add focused manual scenarios unless that stack is available.
+`NvimWireTests` (real RPC attach/prime/input) and `SeekyEngineClientTests` (real engine) return early and count as passes unless `VSNEO_NVIM_PATH` and `SEEKY_ENGINE_PATH` are set. Publish the engine first with `dotnet publish SeekyEngine\SeekyEngine.csproj -c Release -r win-x64 -o <dir>`. Key routing, caret behavior, WPF UI, and viewport integration still require real VS + nvim: deploy with F5, exercise the affected behavior, and inspect `%TEMP%\vsneo.log`. For C# changes, add focused manual scenarios unless that stack is available.
 
 ## Packaging and security
 

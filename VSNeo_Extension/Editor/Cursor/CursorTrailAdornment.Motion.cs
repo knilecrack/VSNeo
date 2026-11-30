@@ -58,6 +58,17 @@ internal sealed partial class CursorTrailAdornment
     /// </summary>
     private void EmitVfx(Point[] target)
     {
+        // A held key (j/k/w, an arrow, typing) moves the cursor ~30 times a
+        // second, and each move fired a full burst; through lines of
+        // different lengths every step also swings sideways to the line's
+        // end, so torpedo and pixiedust piled into blobs. The press fires;
+        // its repeats stay quiet until the key comes up. (sparks is a typed
+        // effect: OnCaretMoved keeps its repeats quiet the same way.)
+        if (KeyRepeat.Active)
+        {
+            return;
+        }
+
         var host = PrepareEffects(new Rect(_motion.Position(0), _motion.Position(2)));
         if (host == null)
         {

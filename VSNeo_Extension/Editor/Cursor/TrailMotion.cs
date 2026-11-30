@@ -62,6 +62,16 @@ internal sealed class TrailMotion
         HasPosition = true;
     }
 
+    /// <summary>Moves the quad, velocities kept: the view scrolled under it.</summary>
+    public void Shift(double dx, double dy)
+    {
+        for (int i = 0; i < Corners; i++)
+        {
+            _x[i] += dx;
+            _y[i] += dy;
+        }
+    }
+
     /// <summary>Drops the position entirely: the caret is not on screen.</summary>
     public void Forget()
     {

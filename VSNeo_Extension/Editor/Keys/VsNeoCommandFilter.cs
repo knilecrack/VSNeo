@@ -219,6 +219,8 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
             return Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
         }
 
+        NoteNavigationKey(pguidCmdGroup, nCmdID);
+
         var routingSession = VSNeo_ExtensionPackage.Session;
         if (routingSession != null && routingSession.IsReady)
         {

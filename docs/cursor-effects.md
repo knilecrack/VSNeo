@@ -24,7 +24,7 @@ Framework 4.8, which has no default interface methods. Implement
 
 | Trigger | When |
 |---|---|
-| `OnJump(context, from, to)` | The cursor moved to another cell (motions, jumps, clicks, typing). `from`/`to` are cell rects. |
+| `OnJump(context, from, to)` | The cursor moved to another cell (motions, jumps, clicks, typing). `from`/`to` are cell rects. Not while a key is held and auto-repeating (the press fires, its repeats do not), nor for a mouse drag's caret moves (only the click fires). |
 | `OnType(context, cell)` | A character was typed (insert/replace mode, caret 1-2 columns further along the line). |
 | `OnModeChanged(context, from, to, cell)` | The Vim mode changed. |
 | `OnFocus(context, cell)` | The editor gained focus. |
@@ -93,7 +93,8 @@ vim.g.vsneo_cursor_vfx_mode = { 'embers', 'glitch' }
 - **Don't allocate per particle in `Render`.** Tinted brushes and pens are
   cached; cache anything else you shape (see `MatrixEffect`'s glyph outlines).
 - **Skip steps if you are big.** `OnJump` fires for every typed character and
-  every `j`. An effect that flashes, sweeps or draws across the screen checks
+  every separate `j` (a held key's repeats and a mouse drag's moves are
+  filtered out, so never rely on seeing every step). An effect that flashes, sweeps or draws across the screen checks
   `IsStep(context, from, to)` (adjacent row, or two columns along its own)
   or `IsLineJump` and stays quiet for those; small particles need not.
 - **Scale with the font.** Multiply speeds and sizes by `context.Unit`,

@@ -34,6 +34,7 @@ internal static class InfoRequest
         text.AppendLine("  session:        " + DescribeSession(session));
         text.AppendLine("  neovim:         " + (session?.NvimPath ?? VSNeo_ExtensionPackage.ResolveNvimPath())
                          + " (" + (session?.NvimVersion ?? "not connected") + ")");
+        text.AppendLine("  config:         " + DescribeConfig(session));
         text.AppendLine("  protocol:       " + NvimProtocol.Version);
         text.AppendLine("  mode:           " + (session == null ? "n/a" : session.State.Mode.ToString()));
         text.AppendLine("  buffer:         " + (session?.State.CurrentBufferPath ?? "n/a"));
@@ -54,6 +55,16 @@ internal static class InfoRequest
 
         return text.ToString().TrimEnd();
     }
+
+    /// <summary>
+    /// Which config the session started with, decided once at its start: this
+    /// runs inside nvim's rpcrequest, where a disk check would hold every key
+    /// (a config directory on a slow share), and a file created since would
+    /// be reported although the session never sourced it.
+    /// </summary>
+    private static string DescribeConfig(NvimSession? session) =>
+        session?.ConfigFile ?? "n/a (" + NvimLaunch.ConfigDirectory(
+            VSNeo_ExtensionPackage.ResolveConfigDirectory(), System.Environment.GetEnvironmentVariable) + ")";
 
     private static string DescribeSession(NvimSession? session)
     {

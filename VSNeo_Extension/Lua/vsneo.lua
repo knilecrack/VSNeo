@@ -32,16 +32,24 @@ vim.cmd('filetype plugin indent on')
 -- cannot tell "the user wants syntax" apart. Stopping it can restore legacy
 -- syntax for the buffer, which is cleared again right after.
 vim.cmd('syntax off')
+local function syntax_stays_off(buf)
+  -- 1 or true: every other switch accepts both, and vim.g.vsneo_syntax =
+  -- true from a Lua rc used to do nothing.
+  local s = vim.g.vsneo_syntax
+  if s == 1 or s == true or not vim.api.nvim_buf_is_valid(buf) then return end
+  if vim.treesitter.highlighter.active[buf] then
+    pcall(vim.treesitter.stop, buf)
+  end
+  vim.bo[buf].syntax = ''
+end
 vim.api.nvim_create_autocmd('FileType', {
   callback = function(args)
-    -- 1 or true: every other switch accepts both, and vim.g.vsneo_syntax =
-    -- true from a Lua rc used to do nothing.
-    local s = vim.g.vsneo_syntax
-    if s == 1 or s == true then return end
-    if vim.treesitter.highlighter.active[args.buf] then
-      pcall(vim.treesitter.stop, args.buf)
-    end
-    vim.bo[args.buf].syntax = ''
+    syntax_stays_off(args.buf)
+    -- Again once every FileType handler has run: this one is registered
+    -- before the user's config, so a config's own 'FileType * lua
+    -- vim.treesitter.start()' (nvim-treesitter's main branch, LazyVim) ran
+    -- after the stop above and left highlighting on for every buffer.
+    vim.schedule(function() syntax_stays_off(args.buf) end)
   end,
 })
 
@@ -2107,12 +2115,13 @@ vim.api.nvim_create_autocmd({ 'BufEnter', 'TextChanged' }, {
 })
 
 ------------------------------------------------------------------
--- User configuration (~/.vsneorc)
+-- User configuration
 --
--- The extension starts nvim with -u NORC, so a user's init.lua never loads;
--- this is the supported way in. vimscript rather than init.lua because the
--- audience is coming from VsVim and its .vsvimrc, and most of one ports
--- verbatim - including the :vsc lines, via the shim below.
+-- The extension starts nvim with -u NORC and the companion sources the
+-- user's config itself, further down: init.lua / init.vim in the config
+-- directory, else ~/.vsneorc. Much of the audience is coming from VsVim, and
+-- most of a .vsvimrc ports verbatim - including the :vsc lines, via the shim
+-- below.
 ------------------------------------------------------------------
 
 -- VsVim's ':vsc Some.Command' works here too: user commands must start with
@@ -2338,28 +2347,221 @@ local function user_mapped(lhs, mode)
   return next(now) ~= nil and not vim.deep_equal(now, maps_before_rc[mode .. lhs])
 end
 
--- pcall: a broken rc must not abort the companion, or the re-assert below -
--- and with it the whole viewport contract - would silently not happen.
-local rc = vim.fn.expand('~/.vsneorc')
-if vim.fn.filereadable(rc) == 1 then
-  local ok, err = pcall(vim.cmd, 'source ' .. vim.fn.fnameescape(rc))
+-- The user's config: either a Neovim config directory or the ~/.vsneorc
+-- pair, never both.
+--
+-- stdpath('config') is %LOCALAPPDATA%\vsneo unless the extension was pointed
+-- elsewhere (NVIM_APPNAME / XDG_CONFIG_HOME, see NvimLaunch.cs). An init.lua
+-- or init.vim there is the config, and it is sourced HERE rather than by
+-- nvim's startup (-u NORC): after the defaults and vsneo.* above exist, so a
+-- config can call them and its mappings win, and before the forced options
+-- below. Plugin managers that set themselves up when called cope with the
+-- late start (lazy.nvim, mini.deps, vim.pack: verified with lazy.nvim -
+-- start plugins, VeryLazy, keys and InsertEnter all load); ones that lean on
+-- nvim's startup-time plugin load (vim-plug, packer) do not.
+--
+-- pcall: a broken config must not abort the companion, or the re-assert
+-- below - and with it the whole viewport contract - would silently not
+-- happen. Nothing renders vim.notify here; the cmdline margin does render
+-- ext_messages, and :messages keeps it for later.
+local function source_config(file, label)
+  local ok, err = pcall(vim.cmd, 'source ' .. vim.fn.fnameescape(file))
   if not ok then
-    -- Nothing renders vim.notify here; the cmdline margin does render
-    -- ext_messages, and :messages keeps it for later.
-    vim.notify('VSNeo: ~/.vsneorc failed: ' .. tostring(err), vim.log.levels.ERROR)
+    vim.notify('VSNeo: ' .. label .. ' failed: ' .. tostring(err), vim.log.levels.ERROR)
   end
 end
 
--- The Lua twin, sourced after the vimscript rc. vimscript mappings cannot
--- carry a desc, and the which-key popup reads desc first - so this is where
--- mappings meant to show up with real names live (see examples/vsneorc.lua).
+local function norm(path) return vim.fs.normalize(path):lower() end
+
+local rc = vim.fn.expand('~/.vsneorc')
 local luarc = vim.fn.expand('~/.vsneorc.lua')
-if vim.fn.filereadable(luarc) == 1 then
-  local ok, err = pcall(dofile, luarc)
-  if not ok then
-    vim.notify('VSNeo: ~/.vsneorc.lua failed: ' .. tostring(err), vim.log.levels.ERROR)
+local config_dir = vim.fn.stdpath('config')
+local user_init = nil
+for _, name in ipairs({ 'init.lua', 'init.vim' }) do
+  local file = vim.fs.joinpath(config_dir, name)
+  if not user_init and vim.fn.filereadable(file) == 1 then user_init = file end
+end
+
+-- Whose file a path is: the config directory's or the rc pair's. The
+-- trailing slash keeps vsneo-data (lazy.nvim's plugins) out of vsneo.
+local config_root = norm(config_dir) .. '/'
+local function is_user_file(path)
+  path = norm(path)
+  return path == norm(rc) or path == norm(luarc) or path:sub(1, #config_root) == config_root
+end
+
+-- Insert mappings on the typing keys - and on the keys completion plugins
+-- (nvim-cmp, blink.cmp) map besides them - are claimed from Visual Studio
+-- only when the user's own config made them (see collect_imaps). Claimed,
+-- Enter and Tab stop reaching IntelliSense and smart indent for good, and a
+-- plugin mapping them is not the user asking for that. nvim keeps no origin
+-- for Lua mappings (their sid is -8, all of them), so it is recorded here
+-- for every insert mapping of these keys: the first stack frame outside
+-- $VIMRUNTIME names the file that asked. A config's own vim.keymap.set, its
+-- lua/ modules and a lazy spec's config function count; a plugin's setup(),
+-- and lazy's keys handler acting for a spec, do not.
+local TYPING_KEYS = {}
+for _, key in ipairs({ '<CR>', '<BS>', '<Tab>', '<S-Tab>', '<Del>',
+  '<C-Space>', '<Up>', '<Down>', '<C-E>', '<C-Y>', '<C-F>', '<C-B>', '<C-K>' }) do
+  TYPING_KEYS[key] = true
+end
+local typing_by_user = {} -- lhs -> { user, rhs, callback } of the last Lua mapping
+local runtime_root = norm(vim.env.VIMRUNTIME or '') .. '/'
+local set_keymap = vim.api.nvim_set_keymap
+vim.api.nvim_set_keymap = function(mode, lhs, rhs, opts)
+  if type(mode) == 'string' and mode:find('[i!]') and type(lhs) == 'string' then
+    local key = vim.fn.keytrans(vim.keycode(lhs))
+    if TYPING_KEYS[key] then
+      local user = false
+      for level = 2, 50 do
+        local info = debug.getinfo(level, 'S')
+        if not info then break end
+        if info.source:sub(1, 1) == '@' then
+          local file = norm(info.source:sub(2))
+          if file:sub(1, #runtime_root) ~= runtime_root then
+            user = is_user_file(file)
+            break
+          end
+        end
+      end
+      local result = set_keymap(mode, lhs, rhs, opts)
+      -- As nvim_get_keymap reports it (maparg() spells the rhs otherwise:
+      -- <C-n> for its <C-N>), to tell it apart from a later :inoremap,
+      -- which does not come through here.
+      for _, made in ipairs(vim.api.nvim_get_keymap('i')) do
+        if made.lhs == key then
+          typing_by_user[key] = { user = user, rhs = made.rhs or '', callback = made.callback }
+        end
+      end
+      return result
+    end
+  end
+  return set_keymap(mode, lhs, rhs, opts)
+end
+
+-- A global insert mapping m (nvim_get_keymap) on a typing key, made by the
+-- user's config? A Lua one was recorded above. Its sid cannot say: a plugin's
+-- setup() called from init.lua carries init.lua's. A vimscript one
+-- (:inoremap) carries its own script.
+local function typing_map_is_users(m)
+  local made = typing_by_user[m.lhs]
+  if made and made.rhs == (m.rhs or '') and made.callback == m.callback then return made.user end
+  if (m.sid or 0) > 0 then
+    local script = vim.fn.getscriptinfo({ sid = m.sid })[1]
+    return script ~= nil and is_user_file(script.name)
+  end
+  return false
+end
+
+-- What sourcing the config may take away is put back afterwards, after
+-- everything the config added:
+-- * nvim's startup is over by now, and what it loaded is on the runtimepath:
+--   matchit (packadd'ed by $VIMRUNTIME/plugin), the ~/.vsneo packages, the
+--   site directories. lazy.nvim resets the runtimepath when it is set up,
+--   which in a terminal happens BEFORE that load and here happens after it:
+--   the plugin files had run, their autoload half was gone, and % failed
+--   with "Unknown function: matchit#Match_wrapper".
+-- * lazy.nvim also resets 'packpath' to $VIMRUNTIME, and :packadd from
+--   ~/.vsneo/pack then failed with E919.
+-- * The current window: lazy.nvim's first-run install opens its view as a
+--   float and enters it, and the mirror and the viewport sync would have run
+--   against that window. Floats the config opened are closed - nothing
+--   draws them here.
+local function restore_after_config(before)
+  for option, dirs in pairs(before.paths) do
+    local now = {}
+    for _, dir in ipairs(vim.opt[option]:get()) do now[norm(dir)] = true end
+    for _, dir in ipairs(dirs) do
+      if not now[norm(dir)] then vim.opt[option]:append(dir) end
+    end
+  end
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if not before.wins[win] and vim.api.nvim_win_get_config(win).relative ~= '' then
+      pcall(vim.api.nvim_win_close, win, true)
+    end
+  end
+  if vim.api.nvim_win_is_valid(before.win) then vim.api.nvim_set_current_win(before.win) end
+end
+
+-- nvim's startup kept the config directory off the runtimepath (--cmd in
+-- NvimLaunch.cs), or its plugin/ files ran before init.lua - before its
+-- mapleader, and before the companion's defaults, which then replaced their
+-- mappings. Back on it now, where Neovim has it while init.lua runs: first,
+-- and its after/ last.
+do
+  local on_rtp = {}
+  for _, dir in ipairs(vim.opt.runtimepath:get()) do on_rtp[norm(dir)] = true end
+  if not on_rtp[norm(config_dir)] then vim.opt.runtimepath:prepend(config_dir) end
+  local config_after = vim.fs.joinpath(config_dir, 'after')
+  if not on_rtp[norm(config_after)] then vim.opt.runtimepath:append(config_after) end
+end
+
+local before = {
+  paths = { runtimepath = vim.opt.runtimepath:get(), packpath = vim.opt.packpath:get() },
+  wins = {},
+  win = vim.api.nvim_get_current_win(),
+}
+for _, win in ipairs(vim.api.nvim_list_wins()) do before.wins[win] = true end
+
+if user_init then
+  -- -u NORC leaves it unset, and configs open themselves through it.
+  vim.env.MYVIMRC = user_init
+  source_config(user_init, user_init)
+  if vim.fn.filereadable(rc) == 1 or vim.fn.filereadable(luarc) == 1 then
+    vim.notify('VSNeo: ~/.vsneorc and ~/.vsneorc.lua are not read while ' .. user_init
+      .. ' exists; move what you need into it and delete them', vim.log.levels.WARN)
+  end
+else
+  if vim.fn.filereadable(rc) == 1 then source_config(rc, '~/.vsneorc') end
+  -- The Lua twin, sourced after the vimscript rc. vimscript mappings cannot
+  -- carry a desc, and the which-key popup reads desc first - so this is where
+  -- mappings meant to show up with real names live (see examples/vsneorc.lua).
+  if vim.fn.filereadable(luarc) == 1 then
+    local ok, err = pcall(dofile, luarc)
+    if not ok then
+      vim.notify('VSNeo: ~/.vsneorc.lua failed: ' .. tostring(err), vim.log.levels.ERROR)
+    end
   end
 end
+
+-- The config directory's ftdetect/, plugin/ and after/ twins, in Neovim's
+-- order: after the init file. Startup's filetype detection ran while the
+-- directory was hidden and loads only once, so its ftdetect files go into
+-- the filetypedetect group here. A plugin manager that loaded any of them
+-- already (lazy.nvim sources the runtimepath's plugin files at setup) is not
+-- repeated.
+do
+  local sourced = {}
+  for _, script in ipairs(vim.fn.getscriptinfo()) do sourced[norm(script.name)] = true end
+  vim.cmd('augroup filetypedetect')
+  for _, sub in ipairs({ 'ftdetect', 'after/ftdetect' }) do
+    for _, ext in ipairs({ 'vim', 'lua' }) do
+      for _, file in ipairs(vim.fn.globpath(config_dir, sub .. '/*.' .. ext, false, true)) do
+        if not sourced[norm(file)] then source_config(file, file) end
+      end
+    end
+  end
+  vim.cmd('augroup END')
+  for _, sub in ipairs({ 'plugin', 'after/plugin' }) do
+    for _, ext in ipairs({ 'vim', 'lua' }) do
+      for _, file in ipairs(vim.fn.globpath(config_dir, sub .. '/**/*.' .. ext, false, true)) do
+        if not sourced[norm(file)] then source_config(file, file) end
+      end
+    end
+  end
+end
+
+-- The default config directory keeps the terminal Neovim's apart, and with
+-- it nvim-data: Treesitter parsers installed there (nvim-treesitter's main
+-- branch puts them in site/parser) served af/if/]m before the config
+-- directory existed. That site directory stays readable, last on the
+-- runtimepath; its plugin/ files are not loaded by this.
+if vim.env.NVIM_APPNAME == 'vsneo' then
+  local data_home = vim.env.XDG_DATA_HOME or vim.env.LOCALAPPDATA
+  local site = data_home and vim.fs.joinpath(data_home, 'nvim-data', 'site')
+  if site and vim.fn.isdirectory(site) == 1 then table.insert(before.paths.runtimepath, site) end
+end
+restore_after_config(before)
 
 -- The <leader> defaults, after the rc so that its mapleader applies (both
 -- sample rcs set it to Space, and got \rn instead). A user mapping on the
@@ -2802,6 +3004,18 @@ local statusline = {
     and vim.o.laststatus or 0,
 }
 
+-- A tabline or a winbar takes a row from nvim's window the way a status line
+-- does (bufferline sets showtabline=2, dropbar and barbecue a winbar per
+-- window), and every scroll then lands that many lines off. Nothing draws
+-- either here, so both stay off; winbar is window-local, so every window.
+local function no_window_chrome()
+  vim.o.showtabline = 0
+  vim.go.winbar = ''
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if vim.wo[win].winbar ~= '' then vim.wo[win].winbar = '' end
+  end
+end
+
 local function reassert_forced()
   -- Set before the OptionSet below existed (the rc), or with :noautocmd.
   if vim.o.cmdheight ~= 0 then
@@ -2819,6 +3033,7 @@ local function reassert_forced()
   vim.o.sidescrolloff = 0
   vim.o.splitkeep = 'topline'
   vim.o.laststatus = 0
+  no_window_chrome()
   vim.o.swapfile = false
   vim.o.inccommand = ''
   vim.o.backup = false
@@ -2832,8 +3047,26 @@ vim.api.nvim_create_autocmd('SourcePost', {
   group = group,
   callback = unless_runtime(reassert_forced),
 })
--- The two that size the window are also forced against a live ':set', which
--- fires no SourcePost.
+-- The ones that size the window are also forced against a live ':set', which
+-- fires no SourcePost - and against a plugin's config, which lazy.nvim runs
+-- on VeryLazy or an event, long after the config's own SourcePost.
+vim.api.nvim_create_autocmd('OptionSet', {
+  group = group,
+  pattern = { 'showtabline', 'winbar' },
+  callback = no_window_chrome,
+})
+-- OptionSet does not fire for an option set inside another autocmd (they do
+-- not nest), and that is where plugins set these: bufferline in lazy's
+-- VeryLazy, dropbar and barbecue in BufWinEnter. Checked again once such an
+-- event is over.
+vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinNew', 'User' }, {
+  group = group,
+  callback = function(args)
+    if args.event ~= 'User' or args.match == 'VeryLazy' or args.match == 'LazyLoad' then
+      vim.schedule(no_window_chrome)
+    end
+  end,
+})
 vim.api.nvim_create_autocmd('OptionSet', {
   group = group,
   pattern = { 'cmdheight', 'laststatus' },
@@ -3333,6 +3566,7 @@ end
 -- rc path is full of backslashes, which patterns treat as escapes.
 local function rc_path(file) return vim.fs.normalize(vim.fn.fnamemodify(file, ':p')):lower() end
 local RC_PATHS = { [rc_path('~/.vsneorc')] = true, [rc_path('~/.vsneorc.lua')] = true }
+if user_init then RC_PATHS[rc_path(user_init)] = true end
 vim.api.nvim_create_autocmd('SourcePost', {
   group = group,
   callback = function(args)
@@ -3781,6 +4015,25 @@ end
 -- does not cross the wire: the extension feeds the lhs back through
 -- nvim_input and nvim runs the mapping itself, so string, Lua-callback and
 -- expr rhs all work untouched.
+--
+-- The typing keys (TYPING_KEYS, with the user's-config rule beside it) are
+-- held to a stricter rule. Completion and pairing plugins (nvim-autopairs,
+-- nvim-cmp, blink) map exactly these, lazily on InsertEnter and often
+-- buffer-local, and none of that is the user asking for the key: claimed,
+-- Enter and Tab stop reaching IntelliSense and smart indent for good. They
+-- count only as a global mapping the user's config made (re-sourcing it
+-- counts too), or one present at an explicit vsneo.keymaps_refresh();
+-- :Sethandler <key> i:vim claims one outright.
+local refreshed_claims = {}
+
+local function typing_key_allowed(m, buffer_local)
+  if not TYPING_KEYS[m.lhs] then return true end
+  if buffer_local then return false end
+  if typing_map_is_users(m) then return true end
+  local c = refreshed_claims[m.lhs]
+  return c ~= nil and c.rhs == (m.rhs or '') and c.callback == m.callback
+end
+
 local function collect_imaps()
   local items = {}
   local seen = {}
@@ -3789,7 +4042,8 @@ local function collect_imaps()
       local lhs = m.lhs
       if not seen[lhs]
         and lhs:match('^<[^>]+>$')
-        and not lhs:find('<Plug>', 1, true) then
+        and not lhs:find('<Plug>', 1, true)
+        and typing_key_allowed(m, buffer_local) then
         -- Buffer-local mappings are always the user's (nvim's defaults are
         -- never buffer-local); a global counts when it is new or its rhs
         -- or callback differs from the shipped default.
@@ -3838,7 +4092,13 @@ vim.api.nvim_create_autocmd('BufEnter', {
   callback = send_keymaps,
 })
 
-_G.vsneo.keymaps_refresh = send_keymaps
+_G.vsneo.keymaps_refresh = function()
+  refreshed_claims = {}
+  for _, m in ipairs(vim.api.nvim_get_keymap('i')) do
+    if TYPING_KEYS[m.lhs] then refreshed_claims[m.lhs] = { rhs = m.rhs or '', callback = m.callback } end
+  end
+  send_keymaps()
+end
 
 send_keymaps()
 

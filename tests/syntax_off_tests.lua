@@ -24,6 +24,16 @@ t.eq(vim.bo[lua].filetype, 'lua', 'lua filetype detected')
 t.expect(not vim.treesitter.highlighter.active[lua], 'no Treesitter highlighting for Lua')
 t.eq(vim.bo[lua].syntax, '', 'no legacy syntax left behind by stopping Treesitter')
 
+-- A config's own FileType handler runs after the companion's stop (it is
+-- registered later); the deferred second stop still wins.
+vim.api.nvim_create_autocmd('FileType', {
+  pattern = 'lua',
+  callback = function(args) vim.treesitter.start(args.buf) end,
+})
+local lua3 = open('.lua', 'local z = 3')
+vim.wait(100, function() return not vim.treesitter.highlighter.active[lua3] end)
+t.expect(not vim.treesitter.highlighter.active[lua3], "a config's FileType treesitter.start outlived the stop")
+
 -- Opt back in.
 vim.g.vsneo_syntax = 1
 local lua2 = open('.lua', 'local y = 2')

@@ -10,13 +10,17 @@
   leak into the companion's rc sourcing.
 
   nvim is located from -NvimPath, then VSNEO_NVIM_PATH, then PATH.
+  -Filter runs only the suites whose name starts with it (-Filter fold).
 #>
 [CmdletBinding()]
 param(
-  [string]$NvimPath
+  [string]$NvimPath,
+  [string]$Filter = ''
 )
 
 $ErrorActionPreference = 'Stop'
+# A full suite name works too: -Filter fold_tests.lua globbed fold_tests.lua*_tests.lua.
+$Filter = $Filter -replace '\.lua$', '' -replace '_tests$', ''
 $root = Split-Path -Parent $PSScriptRoot
 
 if (-not $NvimPath) { $NvimPath = $env:VSNEO_NVIM_PATH }
@@ -42,7 +46,7 @@ $ran = 0
 $timeoutSeconds = 120
 Push-Location $root
 try {
-  foreach ($test in Get-ChildItem (Join-Path $PSScriptRoot '*_tests.lua')) {
+  foreach ($test in Get-ChildItem (Join-Path $PSScriptRoot "$Filter*_tests.lua")) {
     $ran++
     $proc = Start-Process -FilePath $NvimPath -NoNewWindow -PassThru `
       -ArgumentList @('--headless', '-u', 'NONE', '-i', 'NONE', '-l', $test.FullName)
@@ -67,7 +71,8 @@ try {
 if ($ran -eq 0) {
   # Green with nothing run is how a moved directory or a renamed glob goes
   # unnoticed for months.
-  Write-Output 'no *_tests.lua suites found'
+  if ($Filter) { Write-Output "no suites match -Filter $Filter" }
+  else { Write-Output 'no *_tests.lua suites found' }
   exit 1
 }
 if ($failed -gt 0) {

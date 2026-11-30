@@ -58,6 +58,25 @@ internal sealed partial class CursorTrailAdornment
     /// </summary>
     private void EmitVfx(Point[] target)
     {
+        // Key repeat (held j/k/w) is a step every ~33 ms. Each fired a full
+        // burst, and through lines of different lengths every step also
+        // swings sideways to the line's end, so the particle effects
+        // (torpedo, pixiedust, sparks) spawned along a 20-column path 30
+        // times a second and piled into blobs. A one-line step that follows
+        // the last one within RepeatMs fires nothing; the quiet run lasts
+        // as long as the key is held, and real jumps always fire.
+        long now = System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency;
+        bool repeat = _lineStep && now - _lastStepAt < RepeatMs;
+        if (_lineStep)
+        {
+            _lastStepAt = now;
+        }
+
+        if (repeat)
+        {
+            return;
+        }
+
         var host = PrepareEffects(new Rect(_motion.Position(0), _motion.Position(2)));
         if (host == null)
         {

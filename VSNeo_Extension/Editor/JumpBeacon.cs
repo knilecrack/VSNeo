@@ -64,6 +64,7 @@ internal sealed class JumpBeacon
     private ITrackingPoint? _anchor;     // line start the bar sits on, while visible
     private bool _pending;               // one flash queued for after layout
     private bool _closed;
+    private MousePress _press;
 
     public JumpBeacon(IWpfTextView view, IEditorFormatMapService formatMapService)
     {
@@ -71,6 +72,7 @@ internal sealed class JumpBeacon
         _formatMapService = formatMapService;
 
         view.Caret.PositionChanged += OnCaretMoved;
+        view.VisualElement.PreviewMouseLeftButtonDown += OnMouseDown;
         view.LayoutChanged += OnLayoutChanged;
         view.GotAggregateFocus += OnGotFocus;
         view.Closed += OnClosed;
@@ -105,13 +107,19 @@ internal sealed class JumpBeacon
         // region is still a jump the eye has to follow.
         int from = e.OldPosition.BufferPosition.GetContainingLine().LineNumber;
         int to = e.NewPosition.BufferPosition.GetContainingLine().LineNumber;
-        if (Math.Abs(to - from) < Math.Max(1, state.BeaconMinJump))
+
+        // A fast mouse drag crosses the jump threshold between two mouse
+        // moves; only the click itself is a jump the eye has to find.
+        // Asked on every move, small ones included, so the click is the first.
+        if (_press.IsDrag() || Math.Abs(to - from) < Math.Max(1, state.BeaconMinJump))
         {
             return;
         }
 
         QueueFlash();
     }
+
+    private void OnMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e) => _press.Begin();
 
     private void OnGotFocus(object sender, EventArgs e)
     {
@@ -307,6 +315,7 @@ internal sealed class JumpBeacon
         _closed = true;
         Hide();
         _view.Caret.PositionChanged -= OnCaretMoved;
+        _view.VisualElement.PreviewMouseLeftButtonDown -= OnMouseDown;
         _view.LayoutChanged -= OnLayoutChanged;
         _view.GotAggregateFocus -= OnGotFocus;
         _view.Closed -= OnClosed;

@@ -93,6 +93,17 @@ internal sealed partial class CursorTrailAdornment
     // starts from the right mode.
     private volatile bool _focused;
 
+    private MousePress _press;
+
+    // The last caret move stayed within one line of where it started (j, k,
+    // typing): a scroll then shifts the trail with the text (OnLayoutChanged).
+    private bool _lineStep;
+
+    // When the last one-line step reached the effects (EmitVfx): steps
+    // closer together than RepeatMs are key repeat and fire no effects.
+    private const int RepeatMs = 100;
+    private long _lastStepAt = long.MinValue / 2;
+
     public CursorTrailAdornment(IWpfTextView view, IEditorFormatMapService formatMapService)
     {
         _view = view;
@@ -100,6 +111,7 @@ internal sealed partial class CursorTrailAdornment
         _focused = view.HasAggregateFocus;
 
         view.Caret.PositionChanged += OnCaretMoved;
+        view.VisualElement.PreviewMouseLeftButtonDown += OnMouseDown;
         view.LayoutChanged += OnLayoutChanged;
         view.LostAggregateFocus += OnLostFocus;
         view.GotAggregateFocus += OnGotFocus;
@@ -276,6 +288,7 @@ internal sealed partial class CursorTrailAdornment
         var oldLine = oldPoint.GetContainingLine();
         var newLine = newPoint.GetContainingLine();
         bool sameLine = oldLine.LineNumber == newLine.LineNumber;
+        _lineStep = Math.Abs(newLine.LineNumber - oldLine.LineNumber) <= 1;
 
         // A typed character: insert/replace mode, the caret one or two
         // columns further along the same line. Queued for the effects
@@ -299,6 +312,8 @@ internal sealed partial class CursorTrailAdornment
             return;
         }
 
+        bool drag = _press.IsDrag(); // on every real move, so the click is the first
+
         // Visual mode animates toward VisualBlockCaretAdornment's block
         // (see TryGetCaretCorners), not the caret at the selection's
         // exclusive end. The command line never moves the text caret.
@@ -313,6 +328,19 @@ internal sealed partial class CursorTrailAdornment
             && !state.CursorAnimateInInsert)
         {
             RequestSnap();
+            return;
+        }
+
+        // A mouse drag moves the caret on every mouse move, and across
+        // empty lines it swings between column 0 and the drag column: each
+        // move animated as a jump, with particles, filled the screen with
+        // noise. The press's first move (the click) still animates; the
+        // drag's moves put the cursor where the caret is.
+        if (drag)
+        {
+            _motion.Forget();
+            _caretMoved = false;
+            StartFrames();
             return;
         }
 
@@ -370,8 +398,21 @@ internal sealed partial class CursorTrailAdornment
             return;
         }
 
+        // A one-line move that scrolls the view (held j at the edge, with
+        // its half-screen edge jump and smooth scroll) travels with the
+        // text: left on screen, the trail started from where the text used
+        // to be, and every repeat flew - and sprayed particles - across
+        // half the view. Real jumps (G, n) still fly on screen.
+        if (_lineStep)
+        {
+            _motion.Shift(e.OldViewState.ViewportLeft - e.NewViewState.ViewportLeft,
+                          e.OldViewState.ViewportTop - e.NewViewState.ViewportTop);
+        }
+
         RequestSnap();
     }
+
+    private void OnMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e) => _press.Begin();
 
     private void OnLostFocus(object sender, EventArgs e)
     {
@@ -403,6 +444,7 @@ internal sealed partial class CursorTrailAdornment
         StopFrames();
 
         _view.Caret.PositionChanged -= OnCaretMoved;
+        _view.VisualElement.PreviewMouseLeftButtonDown -= OnMouseDown;
         _view.LayoutChanged -= OnLayoutChanged;
         _view.LostAggregateFocus -= OnLostFocus;
         _view.GotAggregateFocus -= OnGotFocus;

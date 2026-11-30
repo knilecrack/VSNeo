@@ -32,7 +32,7 @@ Use this file for day-to-day work. Read `CLAUDE.md` for design rationale and det
 - Never use `JoinableTaskFactory.Run`, `.Result`, or `.Wait()` in startup or key paths. Use `RunAsync`, dispatcher scheduling, or `SwitchToMainThreadAsync`.
 - Read `VSNeo_ExtensionPackage.Session` late; never capture it in a key-path constructor.
 - Fallback is a session-level circuit breaker, never a per-keystroke retry.
-- Insert-mode typing belongs to VS so IntelliSense, snippets, and brace completion work. Only `<Esc>`, `<C-w>`, `<C-o>`, opted-in named-key insert mappings, and named keys explicitly assigned by `:Sethandler ... i:vim` reach nvim; `<C-n>`/`<C-p>` are intercepted but stay VS-side (completion). Printable insert mappings cannot work.
+- Insert-mode typing belongs to VS so IntelliSense, snippets, and brace completion work. Only `<Esc>`, `<C-o>`, opted-in named-key insert mappings, and named keys explicitly assigned by `:Sethandler ... i:vim` reach nvim; `<C-w>` (delete word backward) and `<C-n>`/`<C-p>` (completion) are intercepted but performed VS-side. Printable insert mappings cannot work.
 - Ctrl+Alt(+Shift) and Shift+Alt chords pass through to VS (AltGr, VS commands, multi-caret, and box selection).
 - Both `VsNeoKeyProcessor` (WPF) and `VsNeoCommandFilter` (`IOleCommandTarget`) are required. They act only on `Document`-role views and stand down for VS-owned foreign focus such as Roslyn's rename dashboard.
 - `Editor/Keys/KeyPriorityTarget.cs` is the third interception point: a shell priority command target, because filters added after ours can consume `CANCEL` (Escape) and navigation commands first.

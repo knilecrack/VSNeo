@@ -19,6 +19,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# A full suite name works too: -Filter fold_tests.lua globbed fold_tests.lua*_tests.lua.
+$Filter = $Filter -replace '\.lua$', '' -replace '_tests$', ''
 $root = Split-Path -Parent $PSScriptRoot
 
 if (-not $NvimPath) { $NvimPath = $env:VSNEO_NVIM_PATH }
@@ -69,7 +71,8 @@ try {
 if ($ran -eq 0) {
   # Green with nothing run is how a moved directory or a renamed glob goes
   # unnoticed for months.
-  Write-Output 'no *_tests.lua suites found'
+  if ($Filter) { Write-Output "no suites match -Filter $Filter" }
+  else { Write-Output 'no *_tests.lua suites found' }
   exit 1
 }
 if ($failed -gt 0) {

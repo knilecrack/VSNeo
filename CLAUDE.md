@@ -134,7 +134,7 @@ every consumer.
                                             window, noice.nvim-style (kind chip, per-kind accent);
                                             Input.cs draws the line, Completions.cs the popup,
                                             Theme.cs the colors, Classify.cs the accent, Native.cs
-                                            the window styles
+                                            the window styles and placement
       Editor/RelativeLineNumberMargin.cs    relative line numbers, Vim-style; Render.cs draws,
                                             Glyphs.cs caches shaped numbers, Native.cs hides the
                                             margin VS owns

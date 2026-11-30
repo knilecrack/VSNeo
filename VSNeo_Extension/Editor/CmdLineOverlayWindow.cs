@@ -253,6 +253,8 @@ internal static partial class CmdLineOverlayWindow
             // An input() prompt can be any length. Unbounded, it took the
             // whole row and the text, wrapping, broke one character per
             // line; Show caps it at under half the row and it wraps too.
+            // This cap holds until Show places the window (40% of 640).
+            MaxWidth = 256,
             TextWrapping = TextWrapping.Wrap,
         };
         // Wrap, not NoWrap: a pasted 300-character line was clipped at the
@@ -261,7 +263,9 @@ internal static partial class CmdLineOverlayWindow
         // (SizeToContent) up to s_popup's MaxHeight.
         // ponytail: a line taller than MaxHeight clips; a ScrollViewer that
         // keeps the cursor run in view if that ever matters.
-        s_input = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        // Top, like the prompt: centred, it sat beside the middle row of a
+        // wrapped input() prompt.
+        s_input = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Top };
         var inputRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(s_prompt, Dock.Left);
         inputRow.Children.Add(s_prompt);
@@ -402,6 +406,22 @@ internal static partial class CmdLineOverlayWindow
             }
         }
 
+        Place(window, interop);
+
+        if (!s_visible)
+        {
+            window.Show();
+            s_visible = true;
+
+            // Windows may apply a new monitor's DPI only once the window
+            // shows; placed again, the first frame is not left at the old
+            // monitor's size until the next keystroke.
+            Place(window, interop);
+        }
+    }
+
+    private static void Place(Window window, WindowInteropHelper interop)
+    {
         var owner = interop.Owner;
         if (owner != IntPtr.Zero && GetWindowRect(owner, out var rect) && TryWorkArea(owner, out var work))
         {
@@ -413,7 +433,9 @@ internal static partial class CmdLineOverlayWindow
             double width = Math.Min(640, Math.Max(360, (rect.Right - rect.Left) / ownerScale * 0.5));
             int widthPx = (int)(width * ownerScale);
             int x = Clamp(rect.Left + ((rect.Right - rect.Left - widthPx) / 2), work.Left, work.Right - widthPx);
-            int y = Clamp(rect.Top + (int)((rect.Bottom - rect.Top) * 0.12), work.Top, work.Bottom);
+            // Never so low that the smallest popup (120 DIP, plus the chip
+            // and shadow) leaves the work area.
+            int y = Clamp(rect.Top + (int)((rect.Bottom - rect.Top) * 0.12), work.Top, work.Bottom - (int)((MinPopupHeight + 40) * ownerScale));
 
             // The first move carries the window onto the owner's monitor,
             // where WPF rescales it; sizes then go in at that monitor's DPI.
@@ -427,16 +449,12 @@ internal static partial class CmdLineOverlayWindow
             // the wildmenu off at its selected row. Kept above the work
             // area's bottom edge, with room for the chip and shadow.
             double heightPx = Math.Min((work.Bottom - work.Top) * 0.6, work.Bottom - y - (40 * scale));
-            s_popup.MaxHeight = Math.Max(120, heightPx / scale);
+            s_popup.MaxHeight = Math.Max(MinPopupHeight, heightPx / scale);
             MoveTo(hwnd, x, y);
         }
-
-        if (!s_visible)
-        {
-            window.Show();
-            s_visible = true;
-        }
     }
+
+    private const double MinPopupHeight = 120;
 
     private static double Scale(IntPtr hwnd)
     {
@@ -473,7 +491,9 @@ internal static partial class CmdLineOverlayWindow
     private static IntPtr HostWindow()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        var element = GetActiveView()?.VisualElement;
+        // The view VSNeo follows first: Visual Studio's own active view can
+        // be a tool window's (Output) when nvim opens an input() itself.
+        var element = (CursorSynchronizer.Instance?.ActiveView ?? GetActiveView())?.VisualElement;
         var top = element != null ? Window.GetWindow(element) : null;
         if (top != null)
         {

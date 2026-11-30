@@ -3,7 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace VSNeo_Extension.Editor;
 
-// The window-style bits WPF does not expose: no-activate, DPI, and the rect struct.
+// The Win32 calls WPF does not expose: no-activate, DPI, and placement in
+// physical pixels against the monitor's work area.
 internal static partial class CmdLineOverlayWindow
 {
     private const int GwlExStyle = -20;

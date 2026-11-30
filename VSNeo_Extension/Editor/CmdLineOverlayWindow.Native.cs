@@ -3,7 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace VSNeo_Extension.Editor;
 
-// The window-style bits WPF does not expose: no-activate, DPI, and the rect struct.
+// The Win32 calls WPF does not expose: no-activate, DPI, and placement in
+// physical pixels against the monitor's work area.
 internal static partial class CmdLineOverlayWindow
 {
     private const int GwlExStyle = -20;
@@ -22,6 +23,29 @@ internal static partial class CmdLineOverlayWindow
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint MonitorDefaultToNearest = 2;
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT

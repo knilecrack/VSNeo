@@ -30,6 +30,18 @@ local statusline = {
     and vim.o.laststatus or 0,
 }
 
+-- A tabline or a winbar takes a row from nvim's window the way a status line
+-- does (bufferline sets showtabline=2, dropbar and barbecue a winbar per
+-- window), and every scroll then lands that many lines off. Nothing draws
+-- either here, so both stay off; winbar is window-local, so every window.
+local function no_window_chrome()
+  vim.o.showtabline = 0
+  vim.go.winbar = ''
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if vim.wo[win].winbar ~= '' then vim.wo[win].winbar = '' end
+  end
+end
+
 local function reassert_forced()
   -- Set before the OptionSet below existed (the rc), or with :noautocmd.
   if vim.o.cmdheight ~= 0 then
@@ -47,6 +59,7 @@ local function reassert_forced()
   vim.o.sidescrolloff = 0
   vim.o.splitkeep = 'topline'
   vim.o.laststatus = 0
+  no_window_chrome()
   vim.o.swapfile = false
   vim.o.inccommand = ''
   vim.o.backup = false
@@ -60,8 +73,14 @@ vim.api.nvim_create_autocmd('SourcePost', {
   group = group,
   callback = unless_runtime(reassert_forced),
 })
--- The two that size the window are also forced against a live ':set', which
--- fires no SourcePost.
+-- The ones that size the window are also forced against a live ':set', which
+-- fires no SourcePost - and against a plugin's config, which lazy.nvim runs
+-- on VeryLazy or an event, long after the config's own SourcePost.
+vim.api.nvim_create_autocmd('OptionSet', {
+  group = group,
+  pattern = { 'showtabline', 'winbar' },
+  callback = no_window_chrome,
+})
 vim.api.nvim_create_autocmd('OptionSet', {
   group = group,
   pattern = { 'cmdheight', 'laststatus' },

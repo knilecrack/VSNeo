@@ -33,7 +33,7 @@ public class NvimWireTests
         if (nvimPath == null)
             return;
 
-        using var client = await NvimRpcClient.ConnectAsync(nvimPath, null, CancellationToken.None);
+        using var client = await NvimRpcClient.ConnectAsync(nvimPath, EmptyConfigDirectory(), CancellationToken.None);
 
         var hub = new NvimStateHub();
         client.NotificationReceived += hub.OnNotification;
@@ -119,6 +119,18 @@ public class NvimWireTests
                 if (!tcs.Task.IsCompleted)
                     throw new TimeoutException("the cursor never reached line " + targetLine);
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// A config directory with nothing in it: the companion sources the
+    /// config directory's init file, and the developer's own (lazy.nvim,
+    /// plugin installs) made these tests slow and their results depend on it.
+    /// </summary>
+    internal static string EmptyConfigDirectory()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "vsneo-test-config-" + Guid.NewGuid().ToString("N"), "vsneo");
+        Directory.CreateDirectory(path);
+        return path;
     }
 
     internal static string? FindNvim()

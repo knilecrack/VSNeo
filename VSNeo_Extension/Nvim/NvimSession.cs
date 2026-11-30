@@ -33,6 +33,13 @@ internal sealed partial class NvimSession : IDisposable
     /// <summary>The config directory nvim was started on (stdpath('config')).</summary>
     public string? ConfigDirectory { get; private set; }
 
+    /// <summary>
+    /// The config the companion sources, by its rule: an init file in the
+    /// config directory, else the ~/.vsneorc pair. Set at start, for the
+    /// diagnostics report.
+    /// </summary>
+    public string? ConfigFile { get; private set; }
+
     /// <summary>"major.minor.patch" from nvim_get_api_info, null before it or if unreadable.</summary>
     public string? NvimVersion { get; private set; }
 

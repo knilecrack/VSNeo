@@ -45,28 +45,22 @@ end
 -- nvim_input and nvim runs the mapping itself, so string, Lua-callback and
 -- expr rhs all work untouched.
 --
--- The typing keys are held to a stricter rule. Completion and pairing
--- plugins (nvim-autopairs, nvim-cmp, blink) map exactly these, lazily on
--- InsertEnter and often buffer-local, and none of that is the user asking
--- for the key: claimed, Enter and Tab stop reaching IntelliSense and smart
--- indent for good. They count only as a global mapping that was there when
--- the config finished loading, or at an explicit vsneo.keymaps_refresh();
+-- The typing keys (TYPING_KEYS, with the user's-config rule beside it) are
+-- held to a stricter rule. Completion and pairing plugins (nvim-autopairs,
+-- nvim-cmp, blink) map exactly these, lazily on InsertEnter and often
+-- buffer-local, and none of that is the user asking for the key: claimed,
+-- Enter and Tab stop reaching IntelliSense and smart indent for good. They
+-- count only as a global mapping the user's config made (re-sourcing it
+-- counts too), or one present at an explicit vsneo.keymaps_refresh();
 -- :Sethandler <key> i:vim claims one outright.
-local TYPING_KEYS = { ['<CR>'] = true, ['<BS>'] = true, ['<Tab>'] = true,
-  ['<S-Tab>'] = true, ['<Del>'] = true }
-local typing_claims = {}
-local function snapshot_typing_claims()
-  typing_claims = {}
-  for _, m in ipairs(vim.api.nvim_get_keymap('i')) do
-    if TYPING_KEYS[m.lhs] then typing_claims[m.lhs] = { rhs = m.rhs or '', callback = m.callback } end
-  end
-end
-snapshot_typing_claims()
+local refreshed_claims = {}
 
 local function typing_key_allowed(m, buffer_local)
   if not TYPING_KEYS[m.lhs] then return true end
-  local c = typing_claims[m.lhs]
-  return not buffer_local and c ~= nil and c.rhs == (m.rhs or '') and c.callback == m.callback
+  if buffer_local then return false end
+  if typing_map_is_users(m) then return true end
+  local c = refreshed_claims[m.lhs]
+  return c ~= nil and c.rhs == (m.rhs or '') and c.callback == m.callback
 end
 
 local function collect_imaps()
@@ -128,7 +122,10 @@ vim.api.nvim_create_autocmd('BufEnter', {
 })
 
 _G.vsneo.keymaps_refresh = function()
-  snapshot_typing_claims()
+  refreshed_claims = {}
+  for _, m in ipairs(vim.api.nvim_get_keymap('i')) do
+    if TYPING_KEYS[m.lhs] then refreshed_claims[m.lhs] = { rhs = m.rhs or '', callback = m.callback } end
+  end
   send_keymaps()
 end
 

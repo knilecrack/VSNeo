@@ -12,12 +12,27 @@ namespace VSNeo_Extension.Nvim;
 // Startup: the process, the handshake, the version gate and the failure text.
 internal sealed partial class NvimSession
 {
+    private static string FindConfigFile(string directory)
+    {
+        foreach (string name in new[] { "init.lua", "init.vim" })
+        {
+            string file = Path.Combine(directory, name);
+            if (File.Exists(file))
+            {
+                return file;
+            }
+        }
+
+        return directory + " (no init.lua; ~/.vsneorc, ~/.vsneorc.lua)";
+    }
+
     public async Task StartAsync(string nvimPath, string? configDirectory, CancellationToken ct)
     {
         await TaskScheduler.Default; // never start this on the UI thread
 
         NvimPath = nvimPath;
         ConfigDirectory = NvimLaunch.ConfigDirectory(configDirectory, Environment.GetEnvironmentVariable);
+        ConfigFile = FindConfigFile(ConfigDirectory);
         NvimVersion = null;
         StartupFailure = null;
 

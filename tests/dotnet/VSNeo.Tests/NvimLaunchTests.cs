@@ -6,7 +6,8 @@ namespace VSNeo.Tests;
 /// <summary>
 /// Where nvim's config directory lands for each shape of the setting. nvim
 /// takes a location only as XDG_CONFIG_HOME + NVIM_APPNAME, so a directory
-/// must split into exactly those two.
+/// must split into exactly those two. The paths are Windows paths, so the
+/// cases return early elsewhere, as the wire tests do without nvim.
 /// </summary>
 public class NvimLaunchTests
 {
@@ -15,8 +16,15 @@ public class NvimLaunchTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData(@"C:\")] // no leaf to name the app: the default, not a crash
+    [InlineData("nvim")] // relative: would resolve against devenv's folder
+    [InlineData(@"%VSNEO_UNSET_VARIABLE%\nvim")] // an unset variable stays unexpanded
     public void Empty_or_unsplittable_is_the_default_app_name(string? setting)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
         var env = NvimLaunch.Environment(setting);
 
         Assert.Equal("vsneo", env["NVIM_APPNAME"]);
@@ -29,6 +37,11 @@ public class NvimLaunchTests
     [InlineData("\"D:/dots/work\"", @"D:\dots", "work")]
     public void A_directory_splits_into_config_home_and_app_name(string setting, string parent, string leaf)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
         var env = NvimLaunch.Environment(setting);
 
         Assert.Equal(parent, env["XDG_CONFIG_HOME"]);
@@ -38,6 +51,11 @@ public class NvimLaunchTests
     [Fact]
     public void Environment_variables_and_tilde_expand()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Environment.SetEnvironmentVariable("VSNEO_TEST_ROOT", @"E:\cfg");
 
@@ -48,6 +66,11 @@ public class NvimLaunchTests
     [Fact]
     public void The_reported_directory_follows_nvims_own_rule()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
         string? Local(string name) => name == "LOCALAPPDATA" ? @"C:\L" : null;
         string? Xdg(string name) => name == "XDG_CONFIG_HOME" ? @"C:\X" : @"C:\L";
 
@@ -59,10 +82,17 @@ public class NvimLaunchTests
     [Fact]
     public void Arguments_keep_norc_and_set_the_guard_before_any_config()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
         string args = NvimLaunch.Arguments("vsneo-x");
 
         Assert.Contains("-u NORC", args);
         Assert.Contains("\"let g:vsneo=1\"", args);
+        Assert.Contains("\"" + NvimLaunch.HideConfigDirectory + "\"", args);
+        Assert.DoesNotContain("\"", NvimLaunch.HideConfigDirectory);
         Assert.EndsWith(@"--listen \\.\pipe\vsneo-x", args);
     }
 }

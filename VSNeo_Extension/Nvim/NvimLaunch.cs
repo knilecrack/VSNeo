@@ -16,13 +16,26 @@ internal static class NvimLaunch
     /// </summary>
     public const string DefaultAppName = "vsneo";
 
+    /// <summary>
+    /// Takes stdpath('config') and its after/ off the runtimepath before
+    /// startup loads plugins: on it, their plugin/ files ran before init.lua
+    /// (before its mapleader) and before the companion, whose defaults then
+    /// replaced their mappings. No double quotes: it rides inside an argument.
+    /// </summary>
+    public const string HideConfigDirectory =
+        "lua local c = vim.fs.normalize(vim.fn.stdpath('config')):lower() "
+        + "vim.opt.rtp = vim.tbl_filter(function(d) local n = vim.fs.normalize(d):lower() "
+        + "return n ~= c and n ~= c .. '/after' end, vim.opt.rtp:get())";
+
     public static string Arguments(string pipeName)
     {
         // -u NORC: the user's init is not sourced by nvim's startup but by the
         // companion (see the user configuration section of vsneo.lua), after
         // its defaults and API exist, so the config can call vsneo.* and its
-        // mappings win. The config directory is still on the runtimepath, so
-        // its lua/, plugin/ and after/ work as in any Neovim.
+        // mappings win. The config directory is kept off the runtimepath
+        // until then (HideConfigDirectory); the companion puts it back and
+        // sources its plugin/ and after/plugin/ after the init file, as
+        // Neovim does.
         // -i NONE keeps the default shada file out: every Visual Studio
         // instance runs its own nvim, and a shared shada leaks registers,
         // marks, jumplist and history between them (nvim merges it on
@@ -34,6 +47,7 @@ internal static class NvimLaunch
             // Before anything of the user's runs: plugin/ files and plugin
             // specs guard on it, as they do on vim.g.vscode elsewhere.
             "--cmd", "\"let g:vsneo=1\"",
+            "--cmd", "\"" + HideConfigDirectory + "\"",
             // The pre-config-directory plugin root: the standard packages
             // layout under ~/.vsneo (pack/<group>/start/<name>, or opt/<name>
             // for :packadd). packpath must be set with --cmd, which runs
@@ -101,7 +115,16 @@ internal static class NvimLaunch
 
         try
         {
-            path = Path.GetFullPath(System.Environment.ExpandEnvironmentVariables(path))
+            path = System.Environment.ExpandEnvironmentVariables(path);
+            // A bare name, or a %VAR% that did not expand, would resolve
+            // against devenv's working directory - the Visual Studio install
+            // folder - and silently find no config there.
+            if (!Path.IsPathRooted(path) || path.IndexOf('%') >= 0)
+            {
+                return false;
+            }
+
+            path = Path.GetFullPath(path)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string? directory = Path.GetDirectoryName(path);
             string name = Path.GetFileName(path);

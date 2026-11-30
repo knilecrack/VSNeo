@@ -57,24 +57,14 @@ internal static class InfoRequest
     }
 
     /// <summary>
-    /// Which config the companion sourced, by its own rule: an init file in
-    /// the config directory, else the ~/.vsneorc pair.
+    /// Which config the session started with, decided once at its start: this
+    /// runs inside nvim's rpcrequest, where a disk check would hold every key
+    /// (a config directory on a slow share), and a file created since would
+    /// be reported although the session never sourced it.
     /// </summary>
-    private static string DescribeConfig(NvimSession? session)
-    {
-        string directory = session?.ConfigDirectory ?? NvimLaunch.ConfigDirectory(
-            VSNeo_ExtensionPackage.ResolveConfigDirectory(), System.Environment.GetEnvironmentVariable);
-        foreach (string name in new[] { "init.lua", "init.vim" })
-        {
-            string file = Path.Combine(directory, name);
-            if (File.Exists(file))
-            {
-                return file;
-            }
-        }
-
-        return directory + " (no init.lua; ~/.vsneorc, ~/.vsneorc.lua)";
-    }
+    private static string DescribeConfig(NvimSession? session) =>
+        session?.ConfigFile ?? "n/a (" + NvimLaunch.ConfigDirectory(
+            VSNeo_ExtensionPackage.ResolveConfigDirectory(), System.Environment.GetEnvironmentVariable) + ")";
 
     private static string DescribeSession(NvimSession? session)
     {

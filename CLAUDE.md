@@ -483,10 +483,26 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
    by `--cmd` so `plugin/` files and plugin specs can guard on it. The
    companion's `nvim_exec_lua` has a 120 s timeout because a plugin manager's
    first run installs inside it. Typing keys (`<CR>` `<BS>` `<Tab>` `<S-Tab>`
-   `<Del>`) are claimed in insert only from a global mapping present when the
-   config finished loading or at `vsneo.keymaps_refresh()`: autopairs and
-   completion plugins map them lazily and buffer-local, and claiming those
-   took Enter and Tab from IntelliSense. Two things the first real run
+   `<Del>`, and the completion keys `<C-Space>` `<Up>` `<Down>` `<C-e>`
+   `<C-y>` `<C-f>` `<C-b>` `<C-k>`) are claimed in insert only from a global
+   mapping the user's own files made, or one present at
+   `vsneo.keymaps_refresh()`: autopairs and completion plugins map them, and
+   claiming those took Enter and Tab from IntelliSense. Who made a mapping is
+   recorded by wrapping `vim.api.nvim_set_keymap` (the first stack frame
+   outside `$VIMRUNTIME`): a Lua mapping's `sid` is the script being sourced,
+   so a plugin's `setup()` called from init.lua carries init.lua's.
+   The config directory is kept off the runtimepath during nvim's startup
+   (`NvimLaunch.HideConfigDirectory`) and put back before the init file runs;
+   its `plugin/` and `after/plugin/` are sourced after it (unless a plugin
+   manager already did), as Neovim orders them - at startup they ran before
+   init.lua's mapleader and before the companion's defaults. After sourcing,
+   the companion also restores `packpath` (lazy.nvim resets it), closes floats
+   the config opened and returns to the window it was in (lazy.nvim's install
+   view), forces `showtabline=0` and `winbar=` (a row each off nvim's window),
+   and stops Treesitter again after the config's own FileType handlers. The
+   default app name moves the data directory to `vsneo-data`, so the
+   terminal's `nvim-data\site` (Treesitter parsers) is appended to the
+   runtimepath. Two things the first real run
    found: lazy.nvim resets the runtimepath at setup, which here lands after
    nvim's startup load rather than before it - matchit's `%` mapping stayed
    and its autoload directory went (`Unknown function:

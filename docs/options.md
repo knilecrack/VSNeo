@@ -14,7 +14,8 @@ VSNeo reads one config, whichever it finds first:
 
 The config directory is `%LOCALAPPDATA%\vsneo` unless
 **Tools > Options > VSNeo > General > Config directory** or `VSNEO_CONFIG`
-names another. `~` is your user profile (`%USERPROFILE%`). `:source` of the
+names another, as a full path (a bare name or an unset `%VAR%` falls back to
+the default). `~` is your user profile (`%USERPROFILE%`). `:source` of the
 file applies every `vsneo_*` setting below live, no restart. A worked example
 of every option, plus presets, is in [`examples/vsneorc.lua`](../examples/vsneorc.lua)
 (its contents work in `init.lua` unchanged); [`examples/init.lua`](../examples/init.lua)
@@ -73,8 +74,9 @@ in use.
 VSNeo sources the init file itself, after its own defaults: `vsneo.cmd()` and
 the rest of the API exist when your config runs, your mappings win over the
 defaults, and the [options VSNeo sets](#options-vsneo-sets-for-you) are applied
-again afterwards. `vim.g.vsneo` is `1` from the very start, `plugin/` files
-included - guard on it as you would on `vim.g.vscode`:
+again afterwards. The config directory's `plugin/` and `after/plugin/` files
+run after the init file, as in Neovim. `vim.g.vsneo` is `1` from the very
+start - guard on it as you would on `vim.g.vscode`:
 
 ```lua
 if vim.g.vsneo then return end          -- top of a file Visual Studio must skip
@@ -98,15 +100,24 @@ already happened; use native packages for those plugins
 Studio's documents fire no `BufRead` events, so lazy-load on `VeryLazy`, on
 `keys`, or not at all. A first run that installs plugins delays Neovim's
 start (Visual Studio stays usable; keys go to it until Neovim is ready), up
-to two minutes before the start is reported as failed.
+to two minutes before the start is reported as failed. Windows the install
+opens (lazy.nvim's progress view) are closed once the config has run.
+
+**Environment.** With the default config directory, Neovim's data directory
+is `%LOCALAPPDATA%sneo-data` too, not your terminal's `nvim-data`. Its
+`site` directory stays readable, so Treesitter parsers installed there still
+serve `af`/`if`/`]m`. With **Config directory** set, Neovim runs with
+`XDG_CONFIG_HOME` pointing at its parent, and so does everything it starts:
+`git` (lazy.nvim's clones) then does not read `~/.config/git/config`. Keep git
+settings plugin installs need (a proxy, credentials) in `~/.gitconfig`.
 
 **Which plugins fit.**
 
 | | Examples | Here |
 |---|---|---|
 | Buffer and motion | surround, text objects (mini.ai), spider, commentary, treesitter text objects | Work. |
-| Their own UI | statusline, bufferline, file trees, pickers, dashboards, which-key, noice | Draw on a grid nothing displays. Harmless, but cost startup time; VSNeo has its own pickers, which-key and command line. |
-| Insert-mode | completion (nvim-cmp, blink), autopairs, snippets | Do nothing: typing goes to Visual Studio. Their mappings on `<CR>`, `<BS>`, `<Tab>`, `<S-Tab>` and `<Del>` are never claimed from Visual Studio (see [Key ownership](#key-ownership)). |
+| Their own UI | statusline, bufferline, winbar, file trees, pickers, dashboards, which-key, noice | Draw on a grid nothing displays and cost startup time; VSNeo has its own pickers, which-key and command line. The rows a tabline or winbar would take are kept off (`showtabline=0`, `winbar=`), or every scroll would land that many lines off. |
+| Insert-mode | completion (nvim-cmp, blink), autopairs, snippets | Do nothing: typing goes to Visual Studio. Their mappings on the typing and completion keys (`<CR>`, `<Tab>`, `<C-Space>`, `<Up>`, ...) are never claimed from Visual Studio (see [Key ownership](#key-ownership)). |
 | Own the file | LSP and mason, format-on-save, auto-save, session restore, project rooters | Keep out. They start a second language server on Visual Studio's documents, write edits back into them, or open buffers Visual Studio cannot show. |
 
 A config that throws is reported in the message margin (`:messages` keeps it)
@@ -397,11 +408,15 @@ snapshot on the key path and take effect immediately; put them in your config
 to restore them at startup.
 
 An insert mapping on a named key (`imap <Left> <Esc>`) claims that key without
-a rule. The typing keys - `<CR>`, `<BS>`, `<Tab>`, `<S-Tab>`, `<Del>` - are
-claimed that way only from a global mapping your config made while it loaded
-(or one present at a `:lua vsneo.keymaps_refresh()`): pairing and completion
-plugins map exactly these, lazily and per buffer, and Enter and Tab would stop
-reaching IntelliSense. `:Sethandler <CR> i:vim` claims one regardless.
+a rule. The typing keys - `<CR>`, `<BS>`, `<Tab>`, `<S-Tab>`, `<Del>` - and
+the ones completion plugins map besides them - `<C-Space>`, `<Up>`, `<Down>`,
+`<C-e>`, `<C-y>`, `<C-f>`, `<C-b>`, `<C-k>` - are claimed only from a global
+mapping your config's own files made (the init file, its `lua/` and
+`plugin/`, a lazy.nvim spec's `config` function, the rc pair; re-sourcing one
+counts), or one present at a `:lua vsneo.keymaps_refresh()`. Pairing and
+completion plugins map exactly these, and Enter and Tab would stop reaching
+IntelliSense: what a plugin's `setup()` maps, or lazy.nvim's `keys` on its
+behalf, is not claimed. `:Sethandler <CR> i:vim` claims one regardless.
 
 VSNeo unbinds Ctrl+E, D, U, B, Y, R, W, O, I, N and P from Visual Studio at
 every startup so Vim can have them, and a binding you add back in Tools >

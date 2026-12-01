@@ -31,14 +31,20 @@ internal sealed partial class NvimStateHub
 
     public event Action OverlayLabelsChanged = null!;
 
+    // Set on the UI thread, read on the RPC read thread.
+    private volatile bool _overlayPaintDropped;
+
     /// <summary>
     /// Drops what the overlay has painted, ahead of nvim closing it: the view
     /// it belongs to lost focus and has sent the Escape that ends it. The
     /// overlay itself stays active until nvim says so, so its keys keep
-    /// their routing until the prompt is really gone.
+    /// their routing until the prompt is really gone. Labels nvim sent
+    /// before it read the Escape are still on the wire: they are refused
+    /// until the next vsneo_overlay_active.
     /// </summary>
     public void DropOverlayPaint()
     {
+        _overlayPaintDropped = true;
         if (OverlayLabels.Count != 0 || OverlayBackdrop != null)
         {
             OverlayBackdrop = null;
@@ -53,6 +59,11 @@ internal sealed partial class NvimStateHub
     /// </summary>
     private void HandleOverlayBackdrop(object[] args)
     {
+        if (_overlayPaintDropped)
+        {
+            return;
+        }
+
         var m = args != null && args.Length > 0 ? args[0] as object[] : null;
         OverlayBackdrop = m != null && m.Length >= 4
             ? new OverlayBackdrop(ToInt(m[0]), ToInt(m[1]), ToInt(m[2]), ToInt(m[3]))
@@ -68,6 +79,7 @@ internal sealed partial class NvimStateHub
     private void HandleOverlayActive(object[] args)
     {
         OverlayActive = args != null && args.Length > 0 && ToInt(args[0]) != 0;
+        _overlayPaintDropped = false;
         // Opening or closing, nothing of the last overlay survives: one that
         // died mid-prompt must not lend its paint to the next.
         if (OverlayLabels.Count != 0 || OverlayBackdrop != null)
@@ -84,6 +96,11 @@ internal sealed partial class NvimStateHub
     /// </summary>
     private void HandleOverlayLabels(object[] args)
     {
+        if (_overlayPaintDropped)
+        {
+            return;
+        }
+
         var items = args != null && args.Length > 0 ? args[0] as object[] : null;
         if (items == null)
         {

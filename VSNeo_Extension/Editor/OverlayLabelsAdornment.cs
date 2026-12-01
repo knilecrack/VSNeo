@@ -16,10 +16,12 @@ namespace VSNeo_Extension.Editor;
 /// Draws overlay labels pushed by Lua: flash-style jump letters, and
 /// anything else an overlay interaction wants to float over the text.
 ///
-/// This is deliberately a renderer and nothing more. The behavior -
-/// collecting a pattern, choosing matches, assigning labels - lives in
-/// the companion (see vsneo.jump in vsneo.lua), because nvim is the
-/// brain and because users can then rebind or replace it from ~/.vsneorc.
+/// This is deliberately a renderer. The behavior - collecting a pattern,
+/// choosing matches, assigning labels - lives in the companion (see
+/// vsneo.jump in vsneo.lua), because nvim is the brain and because users
+/// can then rebind or replace it from ~/.vsneorc. One thing it does decide,
+/// because only a view knows it: a prompt whose document gave way to
+/// another one, or closed, is cancelled (see OnGotFocus).
 /// nvim 0.12 has no UI event that reports extmarks, so plugins like
 /// flash.nvim cannot draw here themselves; this layer is what Lua gets
 /// instead.
@@ -173,14 +175,33 @@ internal sealed class OverlayLabelsAdornment
         BeginRedraw();
     }
 
+    // The view a label prompt was left open in when it lost focus. UI thread
+    // only. A prompt is one document's: its labels are positions in that
+    // text. Left open across a Ctrl+Tab, the next view to take focus drew
+    // them over its own lines, and a label pressed there jumped to an
+    // unrelated place.
+    private static OverlayLabelsAdornment? s_promptOwner;
+
     // Runs on the UI thread (view focus events). Focus loss clears the
-    // labels; focus gain draws the current set, if an overlay is active.
+    // labels; focus gain draws the current set, if an overlay is active and
+    // this view's own - another view taking focus cancels the prompt instead.
+    // Coming back to the same view keeps it: Alt+Tab away and back, or a
+    // click into a tool window, must not turn the pattern typed next into
+    // normal-mode commands.
     // The flag is set from the event itself, not re-read from
     // HasAggregateFocus: that property is not reliable inside the events,
     // and a stale false there silenced the labels for good.
     private void OnGotFocus(object sender, EventArgs e)
     {
         _focused = true;
+
+        var owner = s_promptOwner;
+        s_promptOwner = null;
+        if (owner != null && !ReferenceEquals(owner, this))
+        {
+            CancelPrompt();
+        }
+
         Redraw();
     }
 
@@ -188,18 +209,27 @@ internal sealed class OverlayLabelsAdornment
     {
         _focused = false;
 
-        // The prompt is this document's: its labels are positions in this
-        // text. Left open across a Ctrl+Tab, the next view to take focus drew
-        // them over its own lines, and a label pressed there jumped to an
-        // unrelated place. Losing focus cancels it, as Escape does.
+        var session = VSNeo_ExtensionPackage.Session;
+        if (session != null && session.IsReady && session.State.OverlayActive)
+        {
+            s_promptOwner = this;
+        }
+
+        Redraw();
+    }
+
+    /// <summary>
+    /// Ends the open prompt as Escape does. The paint goes at once; the
+    /// overlay itself stays active until nvim reports the close.
+    /// </summary>
+    private static void CancelPrompt()
+    {
         var session = VSNeo_ExtensionPackage.Session;
         if (session != null && session.IsReady && session.State.OverlayActive)
         {
             session.State.DropOverlayPaint();
             session.Input("<Esc>");
         }
-
-        Redraw();
     }
 
     private void BeginRedraw()
@@ -471,6 +501,14 @@ internal sealed class OverlayLabelsAdornment
         }
 
         _disposed = true;
+
+        // A view closed under its prompt (Ctrl+F4): the next view would
+        // inherit it. Focus may or may not have been dropped first.
+        if (_focused || ReferenceEquals(s_promptOwner, this))
+        {
+            s_promptOwner = null;
+            CancelPrompt();
+        }
 
         VSNeoSettings.Changed -= OnSettingsChanged;
         if (_subscribedTo != null)

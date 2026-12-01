@@ -168,7 +168,7 @@ every consumer.
       Editor/UndoFlashAdornment.cs          highlight-undo.nvim style flash of what u / <C-r> changed
       Editor/YankFlashAdornment.cs          highlight-on-yank flash, focused view only
       Editor/VisualBlockCaretAdornment.cs   the cursor block in visual mode
-      Editor/OverlayLabelsAdornment.cs      labels for s (jump) and f/t (flash-style)
+      Editor/OverlayLabelsAdornment.cs      jump labels (opt-in s, f/t) and the flash-style backdrop behind them
       Editor/WhichKeyPopup.cs               which-key style pending-prefix popup
       Editor/PeekPopup.cs                   register (") and mark peek popup
       Editor/SolutionExplorerVim.cs         opt-in Vim navigation in Solution Explorer: an InputManager filter

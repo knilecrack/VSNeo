@@ -6,7 +6,9 @@
 -- then this file, then pushes the mapping table for the popup.
 --
 -- Companion already provides: gd/gD/gi/gr, [d/]d, K, <leader>rn, <leader>ca,
--- <leader>f, gb (tab jumper), s (jump labels), <C-w>h/j/k/l (split nav).
+-- <leader>f, gb (tab jumper), <C-w>h/j/k/l (split nav).
+-- s stays Vim's own (cl) unless you ask for the labeled jump:
+-- vim.g.vsneo_s_jump = 'flash'   -- type to narrow, then the label; or 'words': every word labeled at once
 -- This file adds the LazyVim-style leader groups on top.
 --
 -- Every option VSNeo reads, with defaults: docs/options.md.

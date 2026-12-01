@@ -1,5 +1,3 @@
--- The native s is cl's synonym, so this mapping costs nothing; unmap or
--- rebind it from ~/.vsneorc if it is in the way.
 -- Labels and macros do not mix (flash.nvim's rule): replaying, the label
 -- prompt ate the macro's next key as a pick, so fxdw on a line with several
 -- x landed elsewhere and w ran as a motion. Recording falls back too, so
@@ -13,10 +11,168 @@ local function feed_native(key)
   vim.api.nvim_feedkeys((vim.v.count > 0 and tostring(vim.v.count) or '') .. key, 'ni', false)
 end
 
-vim.keymap.set('n', 's', function()
-  if in_macro() then feed_native('s') return end
-  _G.vsneo.jump()
-end, { silent = true, desc = 'VSNeo: jump to a visible match' })
+--- vim.g.vsneo_jump_char_window: f/F/t/T label every match in the visible
+--- window in the motion's direction, as flash.nvim's char mode with
+--- jump_labels does: the cursor goes to the first match at once, the
+--- further ones get labels, and any key that is not a label runs as
+--- itself (flash's exclude list keeps hjkliardc free for that). Case
+--- follows 'ignorecase' and 'smartcase'. The landing is a cursor set - no
+--- native motion reaches another line - so the char search is recorded by
+--- hand for ; and , to carry on. t and T stop one character short.
+local CHAR_LABEL_EXCLUDE = 'hjkliardc'
+
+-- flash's clever-f: after a window jump, the motion's own key repeats it -
+-- lowercase onward, uppercase back - until any other key is typed (; and ,
+-- aside, which are the same walk). on_key sees a key before its mapping
+-- runs, and only typed keys count: the normal! commands the jump itself
+-- runs must not end the state it is about to set.
+-- A cursor that moves by anything else ends it too - a mouse click arrives
+-- as a cursor set over RPC, no key at all. So the state holds the position
+-- the walk left the cursor at, and a CursorMoved anywhere else ends it. A
+-- typed ; or , moves natively: `moving` lets the next settle - its
+-- CursorMoved, or the scheduled one when it found nothing and no
+-- CursorMoved comes - record the new place instead. (A flag alone stayed
+-- up after a ; that went nowhere, and the next click was taken for it.)
+local char_repeat = nil   -- { key, ch, forward, till, pos, moving }
+local function char_repeat_here(r)
+  r.pos = vim.api.nvim_win_get_cursor(0)
+  r.moving = false
+end
+local function char_repeat_settle(r)
+  if char_repeat ~= r then return end
+  local pos = vim.api.nvim_win_get_cursor(0)
+  if r.moving then
+    char_repeat_here(r)
+  elseif pos[1] ~= r.pos[1] or pos[2] ~= r.pos[2] then
+    char_repeat = nil
+  end
+end
+vim.on_key(function(_, typed)
+  local r = char_repeat
+  if not r or not typed or typed == '' then return end
+  if typed == ';' or typed == ',' then
+    r.moving = true
+    vim.schedule(function() char_repeat_settle(r) end)
+  elseif typed ~= r.key:lower() and typed ~= r.key:upper() then
+    char_repeat = nil
+  end
+end)
+vim.api.nvim_create_autocmd('CursorMoved', {
+  group = vim.api.nvim_create_augroup('vsneo_char_repeat', { clear = true }),
+  callback = function()
+    if char_repeat then char_repeat_settle(char_repeat) end
+  end,
+})
+
+--- One repeat step, as the native motion would take it if it crossed lines
+--- (and so past the window too). search() applies 'ignorecase'/'smartcase'.
+--- Matches on lines hidden in a closed fold are passed over.
+local function char_repeat_step(key)
+  local r = char_repeat
+  local forward = r.forward == (key == key:lower())
+  local origin = vim.api.nvim_win_get_cursor(0)
+  -- t and T rest one short of a match: step onto it first, or the search
+  -- finds the same one again.
+  if r.till then vim.cmd('normal! ' .. (forward and 'l' or 'h')) end
+  local pattern = '\\V' .. (r.ch == '\\' and '\\\\' or r.ch)
+  local flags = forward and 'W' or 'bW'
+  local found = vim.fn.search(pattern, flags)
+  while found ~= 0 and line_hidden(found) do found = vim.fn.search(pattern, flags) end
+  if found == 0 then
+    vim.api.nvim_win_set_cursor(0, origin)
+  elseif r.till then
+    vim.cmd('normal! ' .. (forward and 'h' or 'l'))
+  end
+  char_repeat_here(r)
+end
+
+local function jump_char_window(key, ch)
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local forward = key == 'f' or key == 't'
+  -- Before the search, found or not, as Vim's own f records its character:
+  -- a failed fq must not leave ; repeating the search before it.
+  vim.fn.setcharsearch({
+    char = ch, forward = forward and 1 or 0,
+    ['until'] = (key == 't' or key == 'T') and 1 or 0,
+  })
+  local fold = vim.o.ignorecase and not (vim.o.smartcase and ch:find('%u'))
+  local needle = fold and ch:lower() or ch
+  -- In buffer order, cut at the cursor; reversed below for F and T, so
+  -- matches[1] is always the one the native motion would reach first.
+  local matches = {}
+  local first = forward and cursor[1] or vim.fn.line('w0')
+  local last = forward and vim.fn.line('w$') or cursor[1]
+  for lnum = first, last do
+    local text = line_hidden(lnum) and ''
+      or vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
+    if fold then text = text:lower() end
+    local from = 1
+    while true do
+      local s = text:find(needle, from, true)
+      if not s then break end
+      local ahead = lnum ~= cursor[1]
+        or (forward and s - 1 > cursor[2]) or (not forward and s - 1 < cursor[2])
+      if ahead then matches[#matches + 1] = { line = lnum - 1, col = s - 1 } end
+      from = s + 1
+    end
+  end
+  if #matches == 0 then return end
+  if not forward then
+    for i = 1, math.floor(#matches / 2) do
+      matches[i], matches[#matches + 1 - i] = matches[#matches + 1 - i], matches[i]
+    end
+  end
+
+  local repeating = { key = key, ch = ch, forward = forward, till = key == 't' or key == 'T' }
+  -- Guarded: the label landing runs after a prompt, and the buffer can have
+  -- changed under it.
+  local function land(match)
+    pcall(function()
+      vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
+      if repeating.till then vim.cmd('normal! ' .. (forward and 'h' or 'l')) end
+    end)
+    char_repeat = repeating
+    char_repeat_here(repeating)
+  end
+
+  vim.cmd("normal! m'")   -- once, at the origin: '' walks back to it
+  land(matches[1])
+  if #matches == 1 then return end
+  -- State goes out on CursorMoved, which cannot fire inside a mapping:
+  -- without this the caret stayed at the origin behind the labels.
+  push()
+
+  -- The first match is where the cursor now is: marked, not labeled. The
+  -- motion's own letter repeats instead of labeling.
+  local rest = vim.list_slice(matches, 2)
+  local items = { { matches[1].line, matches[1].col, matches[1].col + 1, '' } }
+  assign_jump_labels(rest, items, nil, CHAR_LABEL_EXCLUDE .. key:lower() .. key:upper())
+  overlay_active(1)
+  if forward then
+    overlay_backdrop(cursor[1] - 1, cursor[2], vim.fn.line('w$') - 1, -1)
+  else
+    overlay_backdrop(vim.fn.line('w0') - 1, 0, cursor[1] - 1, cursor[2])
+  end
+  overlay_labels(items)
+  local ok, pick = pcall(vim.fn.getcharstr)
+  local match, consumed
+  if ok and pick ~= '\27' then match, consumed = pick_jump_label(rest, pick) end
+  overlay_labels({})
+  overlay_active(false)
+
+  if not ok or pick == '\27' or consumed then return end   -- stay on the first
+  -- The label key, typed, ended the repeat: land sets it again.
+  if match then land(match) return end
+  -- ; and , are the walk itself. Fed back they would move natively with no
+  -- typed key behind them, and the CursorMoved that follows ended the repeat.
+  if pick == ';' or pick == ',' then
+    if char_repeat == repeating then
+      char_repeat_step(pick == ';' and key:lower() or key:upper())
+    end
+    return
+  end
+  vim.api.nvim_feedkeys(pick, 'm', false)
+end
 
 --- flash-style f/F/t/T: read the target char, and when the line holds
 --- several matches in that direction, label them and let the label key
@@ -24,6 +180,10 @@ end, { silent = true, desc = 'VSNeo: jump to a visible match' })
 --- always the native motion (fed with a count), so ; and , keep working.
 local function jump_char(key)
   if in_macro() then feed_native(key) return end
+  if char_repeat and vim.v.count == 0 and key:lower() == char_repeat.key:lower() then
+    char_repeat_step(key)
+    return
+  end
   -- Read before getcharstr: the count belongs to this motion. It used to be
   -- dropped by every feedkeys below, so 3fx behaved like fx.
   local count1 = vim.v.count1
@@ -40,6 +200,9 @@ local function jump_char(key)
     vim.api.nvim_feedkeys(tostring(count1) .. key .. ch, 'n', false)
     return
   end
+
+  local window = vim.g.vsneo_jump_char_window
+  if window and window ~= 0 then jump_char_window(key, ch) return end
 
   local forward = key == 'f' or key == 't'
   local cursor = vim.api.nvim_win_get_cursor(0)
@@ -79,28 +242,28 @@ local function jump_char(key)
   end
 
   overlay_active(1)
-  local items = {}
-  for i, match in ipairs(matches) do
-    local label = JUMP_LABELS:sub(i, i)
-    if label ~= '' then
-      match.label = label
-      items[#items + 1] = { cursor[1] - 1, match.col, match.col + 1, label }
-    end
+  if forward then
+    overlay_backdrop(cursor[1] - 1, cursor[2], cursor[1] - 1, -1)
+  else
+    overlay_backdrop(cursor[1] - 1, 0, cursor[1] - 1, cursor[2])
   end
+  local items = {}
+  for _, match in ipairs(matches) do match.line = cursor[1] - 1 end
+  assign_jump_labels(matches, items)
   overlay_labels(items)
 
   local ok2, pick = pcall(vim.fn.getcharstr)
+  local picked, consumed
+  if ok2 and pick ~= '\27' then picked, consumed = pick_jump_label(matches, pick) end
   overlay_labels({})
   overlay_active(false)
 
-  if not ok2 or pick == '\27' then return end   -- cancel: no jump at all
+  if not ok2 or pick == '\27' or consumed then return end   -- cancel: no jump at all
 
-  for _, match in ipairs(matches) do
-    if match.label == pick then
-      local count = match.count > 1 and tostring(match.count) or ''
-      vim.api.nvim_feedkeys(count .. key .. ch, 'n', false)
-      return
-    end
+  if picked then
+    local count = picked.count > 1 and tostring(picked.count) or ''
+    vim.api.nvim_feedkeys(count .. key .. ch, 'n', false)
+    return
   end
 
   -- Not a label: behave as if the labels never appeared - native motion to

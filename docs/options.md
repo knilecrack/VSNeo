@@ -308,6 +308,26 @@ The highlights themselves, and the ticks on the vertical scrollbar, cover the
 visible lines plus a margin of at least 200 lines each way, and are rescanned
 as you scroll; the chip's count is the only whole-buffer figure.
 
+## Jump labels
+
+`s` is Vim's own command (substitute a character, the same as `cl`), so the
+labeled jump does not take it unless you ask. Set the option in your rc; it is
+read once, after the rc, and a mapping of your own on `s` wins. To keep `s`
+and still have the jump, bind `vsneo.jump()` or `vsneo.jump_words()` to
+another key instead.
+
+| Option | Default | |
+|---|---|---|
+| `vim.g.vsneo_s_jump` | off | `'flash'` (or `true`): `s` is the flash.nvim-style jump - type characters to narrow the visible matches, then the label. `'words'`: `s` is the EasyMotion / PeasyMotion-style jump - every word start in the window is labeled at once, one key for the nearest words and two for the rest. While a macro records or runs, `s` is Vim's own either way. |
+| `vim.g.vsneo_jump_char_window` | `false` | `f` / `F` / `t` / `T` label matches across the visible window, as flash.nvim's char mode does, instead of on the cursor line only. See the default mappings below. |
+| `vim.g.vsneo_jump_backdrop` | `true` | Dim the text being searched while flash-style labels are up (`s` in `'flash'` style, `f`/`F`/`t`/`T`). The word jump never dims. |
+
+```lua
+vim.g.vsneo_s_jump = 'words'
+-- or, leaving s alone:
+vim.keymap.set('n', '<leader>j', function() vsneo.jump_words() end, { desc = 'Jump to a word' })
+```
+
 ## Undo flash
 
 | Option | Default | |
@@ -554,7 +574,8 @@ From Lua, in mappings:
 | `vsneo.goto_cmd(name, args)` | The same, recording a jump first so `''` comes back. |
 | `vsneo.seeky(mode, query)` | Open the Seeky picker (modes as `:Seeky`), recording a jump first. Grep and symbol picks land on the match; others on the first non-blank. |
 | `vsneo.multi_edit()` | Arm a multi-edit: the next change (`cw`, `ciw`, ...) is replayed at every match of the last search. |
-| `vsneo.jump()` | The labeled jump to any visible match that `s` runs (flash-style), for binding to another key. |
+| `vsneo.jump()` | The flash-style labeled jump to any visible match: type characters, then the label. On `s` with `vim.g.vsneo_s_jump = 'flash'`, or bind it to a key of your own. |
+| `vsneo.jump_words()` | The word jump (EasyMotion / PeasyMotion-style): every word start in the visible window is labeled at once, one key for the nearest and two for the rest. On `s` with `vim.g.vsneo_s_jump = 'words'`, or bind it to a key of your own. |
 | `vsneo.cmd_select(name)` | Run a command that changes the selection, then take that selection into nvim's visual mode: `Edit.ExpandSelection`, `Edit.SelectCurrentWord`, `Edit.SelectToDefinition`... |
 | `vsneo.operator(name)` | A Visual Studio command as a Vim operator. Returns the rhs for an `expr` mapping: `vim.keymap.set({ 'n', 'x' }, 'gs', vsneo.operator('Edit.SortLines'), { expr = true })`, then `gsap`, `gs3j`, visual `gs`. The range is selected in the editor, the command runs over it, and the selection collapses to its start. A blockwise visual selection (`<C-v>`) is passed as the plain range from its first to its last position, so the command acts on the whole lines in between, not on the block. |
 | `vsneo.keymaps_refresh()` | Resend the mapping tables the which-key popup reads, after defining mappings on the command line. |
@@ -593,8 +614,8 @@ Rebind any of these in your rc.
 | `<C-6>` / `<C-^>` | Alternate document, repeated presses walk further back |
 | `gb` | Labeled jump to any open tab |
 | `"` | Register peek popup |
-| `s` | Jump to any visible match: type characters, then the label (flash-style). While a macro records or runs, labels stand down and `s` is Vim's own (`cl`), so the register replays |
-| `f` / `F` / `t` / `T` | As in Vim; with several matches on the line, labels pick one. No labels while a macro records or runs, so a recorded `fx` replays as Vim's `fx` |
+| `s` | Vim's own (`cl`) by default. With `vim.g.vsneo_s_jump` set (see Jump labels): a labeled jump. `'flash'`: type characters, then the label; the text being searched is dimmed while labels are up. `'words'`: every word start in the window gets a label at once, with nothing to type first and no dimming; the nearest words take one key, the rest two (a prefix, after which only its words stay labeled), and any key that is no label cancels. Labels are the 26 lowercase letters, then the uppercase ones, then two keys (`;a` ... `;z`): 78 in all, nearest matches first. While a macro records or runs, labels stand down and `s` is Vim's own (`cl`), so the register replays |
+| `f` / `F` / `t` / `T` | As in Vim; with several matches on the line, labels pick one. No labels while a macro records or runs, so a recorded `fx` replays as Vim's `fx`. With `vim.g.vsneo_jump_char_window = true` (off by default) they work as flash.nvim's char mode with `jump_labels`: across the lines of the visible window in the motion's direction, the cursor goes to the first match at once and the further ones get labels. Any key that is not a label runs as itself, and `h` `j` `k` `l` `i` `a` `r` `d` `c` are never labels, so `fpj` or `fpi` need no Escape. Case follows `'ignorecase'`/`'smartcase'`, `t`/`T` stop one character short, and `;`/`,` continue from the landing as native repeats, which match the typed case only (with more than 41 further matches `;` starts a two-key label instead). The motion's own key repeats too, as in flash: after `fp`, `f` goes to the next match and `F` to the previous, across lines and past the window, until another key is typed or the cursor moves some other way. Counts, macros and operators (`dfx`) stay Vim's own |
 | `ZZ` / `ZQ` | Close the document |
 | `g-` / `g+` | Visual Studio's undo / redo, one step (only if your rc leaves the keys unmapped) |
 | `U` | Visual Studio's undo, one step: there is no line undo (same) |

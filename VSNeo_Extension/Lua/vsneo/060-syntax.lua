@@ -219,6 +219,19 @@ if vim.env.NVIM_APPNAME == 'vsneo' then
 end
 restore_after_config(before)
 
+-- s is Vim's own command (cl), so the labeled jump takes the key only when
+-- the config asks: vim.g.vsneo_s_jump = 'flash' (or true) for the flash-style
+-- jump, 'words' for the word jump. Read after the config and its plugin files, once: a mapping of
+-- the user's on s wins, and vsneo.jump() / vsneo.jump_words() bind to any
+-- other key without it. The style is read on each press.
+local s_jump = vim.g.vsneo_s_jump
+if s_jump and s_jump ~= 0 and vim.fn.maparg('s', 'n') == '' then
+  vim.keymap.set('n', 's', function()
+    if in_macro() then feed_native('s') return end
+    if vim.g.vsneo_s_jump == 'words' then _G.vsneo.jump_words() else _G.vsneo.jump() end
+  end, { silent = true, desc = 'VSNeo: labeled jump' })
+end
+
 -- The <leader> defaults, after the rc so that its mapleader applies (both
 -- sample rcs set it to Space, and got \rn instead). A user mapping on the
 -- same keys wins: only an unmapped lhs gets the default.

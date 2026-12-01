@@ -105,7 +105,9 @@ internal sealed partial class VsNeoKeyProcessor
         // mirror's initial empty buffer: forwarded, u walks it down to
         // nothing and the mirror applies every step, emptying the file.
         // The edit lands in nvim through the mirror like any VS-side change.
-        if (InsertKeyDecision.ShouldUndoText(mode, args.Text))
+        // Not while an overlay reads keys: u is then a jump label or a
+        // pattern character, and nvim's prompt is waiting for it.
+        if (!session.State.OverlayActive && InsertKeyDecision.ShouldUndoText(mode, args.Text))
         {
             Log.Key("  -> undo (VS-side)");
             ResetWhichKey();

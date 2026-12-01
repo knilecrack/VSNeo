@@ -140,6 +140,7 @@ internal sealed partial class CursorSynchronizer
     private void OnMultiSelectionChanged(object sender, EventArgs e)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        using var perf = Perf.Time("CursorSynchronizer.OnMultiSelectionChanged");
 
         if (_applying || _placingMultiCarets || _multiCaretLive || _multiCaretStarting)
         {
@@ -201,6 +202,7 @@ internal sealed partial class CursorSynchronizer
     internal bool TryCaretCommand(bool all)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        using var perf = Perf.Time("CursorSynchronizer.TryCaretCommand");
 
         var view = _activeView;
         var broker = (view as ITextView2)?.MultiSelectionBroker;
@@ -368,9 +370,15 @@ internal sealed partial class CursorSynchronizer
         try
         {
             // A's padding and c's deletion, made here rather than in nvim (see
-            // vsneo.lua's multi-caret section), in one edit. The session's
-            // insert has begun, so InsertUndoGroup counts it as part of the
-            // insert: one u undoes the block insert, as in Vim.
+            // vsneo.lua's multi-caret section), in one edit, inside the insert
+            // session's undo group: one u undoes the block insert, as in Vim.
+            // The mirror opens that group from its own post on the mode push,
+            // which can run after this one, so it is opened here first.
+            if (view.TextBuffer.Properties.TryGetProperty(typeof(BufferMirror), out BufferMirror mirror))
+            {
+                mirror.BeginInsertUndoGroup();
+            }
+
             var after = ApplyMultiCaretEdits(view, before, carets);
 
             var selections = new List<Selection>(carets.Count);

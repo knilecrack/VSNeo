@@ -252,6 +252,8 @@ function _G.vsneo.block_carets(key)
     local line = vim.fn.getline(pos[2])
     local byte = math.max(0, pos[3] - 1)
     local before = vim.fn.strdisplaywidth(line:sub(1, byte))
+    -- An empty line (or the cursor past its end) has no character there.
+    if byte >= #line then return before + 1, before + 1 end
     local _, w = cell(line, byte, before)
     return before + 1, before + w
   end
@@ -259,11 +261,14 @@ function _G.vsneo.block_carets(key)
   local cl, cr = corner(c)
   local left, right = math.min(vl, cl), math.max(vr, cr)
 
-  local flat = {}
+  local flat, deleted = {}, {}
   for lnum = first_line, last_line do
     local line = vim.fn.getline(lnum)
     local first, after, width = block_span(line, left, right)
     local row = lnum - 1
+    if key == 'c' then
+      deleted[#deleted + 1] = first and line:sub(first + 1, to_eol and #line or after) or ''
+    end
     if key == 'A' then
       if to_eol then
         vim.list_extend(flat, { row, #line, #line, 0 })
@@ -281,7 +286,26 @@ function _G.vsneo.block_carets(key)
     end
   end
 
+  -- c's deletion is made in Visual Studio, so the registers are written
+  -- here as Vim's block delete writes them: the named register asked for,
+  -- else "1 (shifting the others) and the unnamed register pointing at it -
+  -- and the clipboard, which 'clipboard' (unnamedplus, set above) makes
+  -- v:register for every unnamed delete.
+  local reg = vim.v.register
+  local clip = (reg == '+' or reg == '*') and vim.o.clipboard:find('unnamed') ~= nil
   vim.cmd('normal! \27')
+  if key == 'c' and #flat > 0 then
+    if clip then vim.fn.setreg(reg, deleted, 'b') end
+    if reg ~= '"' and not clip then
+      vim.fn.setreg(reg, deleted, 'b')
+    else
+      for i = 9, 2, -1 do
+        local info = vim.fn.getreginfo(tostring(i - 1))
+        vim.fn.setreg(tostring(i), { regcontents = info.regcontents or {}, regtype = info.regtype or 'v' })
+      end
+      vim.fn.setreg('1', { regcontents = deleted, regtype = 'b', isunnamed = true })
+    end
+  end
   if #flat == 0 then
     vim.api.nvim_echo({ { 'block: no line reaches into the block', 'WarningMsg' } }, true, {})
     return
@@ -295,7 +319,7 @@ end
 -- I, A and c in blockwise visual become block_carets; in charwise and
 -- linewise visual they stay Vim's own. A mapping the rc made on any of
 -- them wins, and vim.g.vsneo_block_carets = false keeps nvim's block insert.
-if vim.g.vsneo_block_carets ~= false then
+if opt('block_carets') ~= false then
   for _, key in ipairs({ 'I', 'A', 'c' }) do
     if vim.fn.maparg(key, 'x') == '' then
       vim.keymap.set('x', key, function()

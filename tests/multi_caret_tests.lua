@@ -78,9 +78,9 @@ local function block(lines, keys)
   -- block's keys would otherwise be typed into.
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'nx', false)
   local mode = 'n'
-  vim.api.nvim_create_autocmd('InsertEnter', { once = true, callback = function() mode = 'i' end })
+  local id = vim.api.nvim_create_autocmd('InsertEnter', { once = true, callback = function() mode = 'i' end })
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'mx', false)
-  vim.api.nvim_exec_autocmds('InsertEnter', { pattern = 'vsneo-test-reset' })
+  pcall(vim.api.nvim_del_autocmd, id)
   return sent(), mode
 end
 
@@ -113,6 +113,10 @@ block({ 'abcd', 'a', 'abcd' }, '0l<C-v>jjlc')
 t.eq(vim.fn.getreg('"'), 'bc\n\nbc', 'c: the deleted block in the unnamed register')
 t.eq(vim.fn.getregtype('"'), '\0222', 'c: blockwise')
 t.eq(vim.fn.getreg('2'), 'older', 'c: the numbered registers shift')
+vim.fn.setreg('1', 'older')
+block({ 'abcd' }, '0l<C-v>lc')
+t.eq(vim.fn.getreg('-') .. '|' .. vim.fn.getreg('"') .. '|' .. vim.fn.getreg('1'), 'bc|bc|older',
+  'c on one line: a small delete, "- not "1')
 block({ 'abcd', 'abcd' }, '0l<C-v>jl"ac')
 t.eq(vim.fn.getreg('a'), 'bc\nbc', 'c: a named register asked for')
 

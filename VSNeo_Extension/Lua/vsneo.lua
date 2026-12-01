@@ -4994,6 +4994,9 @@ function _G.vsneo.block_carets(key)
     if clip then vim.fn.setreg(reg, deleted, 'b') end
     if reg ~= '"' and not clip then
       vim.fn.setreg(reg, deleted, 'b')
+    elseif first_line == last_line then
+      -- within one line: a small delete, "- and not the numbered ones
+      vim.fn.setreg('-', { regcontents = deleted, regtype = 'b', isunnamed = true })
     else
       for i = 9, 2, -1 do
         local info = vim.fn.getreginfo(tostring(i - 1))

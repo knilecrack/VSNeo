@@ -201,6 +201,23 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
             return Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
         }
 
+        // Shift+Alt+. / Shift+Alt+; (or however they are bound). From a plain
+        // caret in normal mode, and repeated in the session that started,
+        // they are VSNeo's: whole words, as * matches (TryCaretCommand).
+        // Otherwise Visual Studio runs them, and the caret synchronizer is
+        // told first, so the selection they make starts a multi-caret session
+        // instead of being reset by nvim's next cursor report.
+        if (CaretCommands.Is(pguidCmdGroup, nCmdID, out bool allMatches))
+        {
+            var sync = CursorSynchronizer.Instance;
+            if (sync != null && sync.TryCaretCommand(allMatches))
+            {
+                return VSConstants.S_OK;
+            }
+
+            sync?.ExpectCaretCommand();
+        }
+
         // Long command output on screen (MessagePager) takes the keys Visual
         // Studio makes commands of - Escape and Enter close it, the arrows
         // and paging keys scroll it - ahead of every other claim here.

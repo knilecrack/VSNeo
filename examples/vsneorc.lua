@@ -237,6 +237,11 @@ vsc('<leader>ce', 'View.ErrorList', 'Error list')
 vim.keymap.set('n', '<leader>mm', function() vsneo.multi_edit() end,
   { silent = true, desc = 'Multi-edit all search matches' })
 
+-- multi-caret: a Visual Studio caret on every match of the last search
+-- (/ or *), straight into insert - type once, it lands everywhere
+vim.keymap.set('n', '<leader>mc', function() vsneo.multi_caret() end,
+  { silent = true, desc = 'Caret on every search match' })
+
 -- build
 vsc('<leader>bb', 'Build.BuildSolution', 'Build solution')
 vsc('<leader>bs', 'Build.BuildSelection', 'Build project')

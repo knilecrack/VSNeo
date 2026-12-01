@@ -514,10 +514,18 @@ _G.vsneo = {
   -- Studio is about to show (:b, gf, a plugin loaded it). Naming a fresh
   -- buffer the same path fails with E95, so the extension asks here first and
   -- adopts the existing one. Returns the buffer number, or 0.
+  -- The buffer may exist unloaded: a quickfix list (Seeky's Ctrl+Q export)
+  -- creates one per file without reading it. nvim_buf_attach fails on an
+  -- unloaded buffer, and the mirror then never heard nvim's edits - dw, cw
+  -- and every operator did nothing until the document was reopened. Load it
+  -- here; the prime overwrites what was read from disk.
   find_buffer = function(path)
     local wanted = normalize_path(path)
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
-      if normalize_path(vim.api.nvim_buf_get_name(b)) == wanted then return b end
+      if normalize_path(vim.api.nvim_buf_get_name(b)) == wanted then
+        if not vim.api.nvim_buf_is_loaded(b) then vim.fn.bufload(b) end
+        return b
+      end
     end
     return 0
   end,

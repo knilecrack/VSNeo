@@ -233,9 +233,16 @@ internal sealed partial class BufferMirror
         //
         // send_buffer false: we only want to be told that something changed, not
         // handed the contents. Verify decides whether it actually matters.
-        await _session.RequestAsync(
+        // False means no lines events will ever come (an unloaded buffer):
+        // motions still work, operators silently do nothing.
+        var attached = await _session.RequestAsync(
             "nvim_buf_attach", buf, false, new Dictionary<string, object>())
             .ConfigureAwait(false);
+        if (attached is false)
+        {
+            Log.Write("nvim_buf_attach refused buffer " + buf + " - nvim's edits will not reach "
+                      + (_filePath ?? "<unnamed>"));
+        }
 
         var snapshot = _buffer.CurrentSnapshot;
         Log.Write("priming buffer " + buf + " with " + snapshot.LineCount

@@ -129,6 +129,21 @@ eq(cursor(), { 1, 4 }, 'F goes up, and a single match needs no label')
 keys("''")
 eq(cursor()[1], 2, "'' comes back to the origin")
 
+-- t and T rest beside the match on its own line: a match at that edge of
+-- its line is no target. It used to be landed on itself.
+req('nvim_buf_set_lines', 0, 0, -1, false, { 'start', 'pat x', 'ap' })
+req('nvim_win_set_cursor', 0, { 1, 0 })
+keys('tp')
+eq(cursor(), { 3, 0 }, 't passes over a match that starts its line')
+keys('<Esc>')
+req('nvim_buf_set_lines', 0, 0, -1, false, { 'ap', 'a pa', 'end' })
+req('nvim_win_set_cursor', 0, { 3, 0 })
+keys('Tp')
+eq(cursor(), { 2, 3 }, 'T lands one after the match')
+keys('T')
+eq(cursor(), { 2, 3 }, 'and its repeat passes over a match that ends its line')
+keys('<Esc>')
+
 -- Review cases for the repeat. A ; that finds nothing must not leave the
 -- state open to the next cursor move from elsewhere (a mouse click arrives
 -- as a cursor set): f then asks for a character again.

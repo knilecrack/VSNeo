@@ -187,6 +187,18 @@ internal sealed class OverlayLabelsAdornment
     private void OnLostFocus(object sender, EventArgs e)
     {
         _focused = false;
+
+        // The prompt is this document's: its labels are positions in this
+        // text. Left open across a Ctrl+Tab, the next view to take focus drew
+        // them over its own lines, and a label pressed there jumped to an
+        // unrelated place. Losing focus cancels it, as Escape does.
+        var session = VSNeo_ExtensionPackage.Session;
+        if (session != null && session.IsReady && session.State.OverlayActive)
+        {
+            session.State.DropOverlayPaint();
+            session.Input("<Esc>");
+        }
+
         Redraw();
     }
 

@@ -32,6 +32,22 @@ internal sealed partial class NvimStateHub
     public event Action OverlayLabelsChanged = null!;
 
     /// <summary>
+    /// Drops what the overlay has painted, ahead of nvim closing it: the view
+    /// it belongs to lost focus and has sent the Escape that ends it. The
+    /// overlay itself stays active until nvim says so, so its keys keep
+    /// their routing until the prompt is really gone.
+    /// </summary>
+    public void DropOverlayPaint()
+    {
+        if (OverlayLabels.Count != 0 || OverlayBackdrop != null)
+        {
+            OverlayBackdrop = null;
+            OverlayLabels = Array.Empty<OverlayLabel>();
+            OverlayLabelsChanged?.Invoke();
+        }
+    }
+
+    /// <summary>
     /// vsneo_overlay_backdrop carries [startLine, startByte, endLine, endByte];
     /// an endByte of -1 runs to the end of that line. Anything else clears it.
     /// </summary>

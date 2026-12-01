@@ -1938,8 +1938,17 @@ local function char_repeat_step(key)
   if r.till then vim.cmd('normal! ' .. (forward and 'l' or 'h')) end
   local pattern = '\\V' .. (r.ch == '\\' and '\\\\' or r.ch)
   local flags = forward and 'W' or 'bW'
+  -- t and T need a character to rest on beside the match, on its line: one
+  -- at the line's edge on that side is no target (flash's rule too).
+  local function no_target(lnum)
+    if line_hidden(lnum) then return true end
+    if not r.till then return false end
+    local col = vim.api.nvim_win_get_cursor(0)[2]
+    if forward then return col == 0 end
+    return col + 1 >= #vim.api.nvim_get_current_line()
+  end
   local found = vim.fn.search(pattern, flags)
-  while found ~= 0 and line_hidden(found) do found = vim.fn.search(pattern, flags) end
+  while found ~= 0 and no_target(found) do found = vim.fn.search(pattern, flags) end
   if found == 0 then
     vim.api.nvim_win_set_cursor(0, origin)
   elseif r.till then
@@ -1951,6 +1960,7 @@ end
 local function jump_char_window(key, ch)
   local cursor = vim.api.nvim_win_get_cursor(0)
   local forward = key == 'f' or key == 't'
+  local till = key == 't' or key == 'T'
   -- Before the search, found or not, as Vim's own f records its character:
   -- a failed fq must not leave ; repeating the search before it.
   vim.fn.setcharsearch({
@@ -1974,7 +1984,11 @@ local function jump_char_window(key, ch)
       if not s then break end
       local ahead = lnum ~= cursor[1]
         or (forward and s - 1 > cursor[2]) or (not forward and s - 1 < cursor[2])
-      if ahead then matches[#matches + 1] = { line = lnum - 1, col = s - 1 } end
+      -- t rests before its match and T after it, on the match's own line:
+      -- one at that edge of the line has no such place and is no target
+      -- (flash's rule too). It used to be landed on itself.
+      local edge = till and ((forward and s == 1) or (not forward and s == #text))
+      if ahead and not edge then matches[#matches + 1] = { line = lnum - 1, col = s - 1 } end
       from = s + 1
     end
   end
@@ -1985,7 +1999,7 @@ local function jump_char_window(key, ch)
     end
   end
 
-  local repeating = { key = key, ch = ch, forward = forward, till = key == 't' or key == 'T' }
+  local repeating = { key = key, ch = ch, forward = forward, till = till }
   -- Guarded: the label landing runs after a prompt, and the buffer can have
   -- changed under it.
   local function land(match)

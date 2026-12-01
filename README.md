@@ -62,8 +62,9 @@ nearly verbatim via `:Vsc`. Where VSNeo differs:
 - **Optional Solution Explorer Vim navigation** — `j`/`k`, `gg`/`G`, `h`/`l`,
   `o`/Enter and `q`, scoped to Solution Explorer and disabled by default in
   Tools > Options.
-- **A flash-style `s` jump** with letter labels over visible matches, and
-  labels on `f`/`F`/`t`/`T` when a line holds several matches.
+- **Labeled jumps**, opt-in on `s` (`vim.g.vsneo_s_jump`): flash-style over
+  visible matches, or EasyMotion-style over every word on screen. Labels on
+  `f`/`F`/`t`/`T` when a line holds several matches.
 - **Visual Studio commands from mappings**: `:Vsc Some.Command` runs anything
   from Tools > Options > Keyboard, with Tab completion; `:Vsclist [pattern]`
   opens a fuzzy Seeky list of commands and their shortcuts, and Enter runs the

@@ -19,7 +19,7 @@
 - **Code-aware text objects and motions** — `af`/`if` (function), `ac`/`ic` (class), `]m`/`[m` and `]]`/`[[`, from the language service's own syntax tree.
 - **Splits and tabs** — `Ctrl-W h/j/k/l`, `:split`, `:vsplit`, `:e`, `:b`, `gb` to jump to any tab by letter.
 - **A Telescope-style fuzzy picker, built in** — files, live grep, symbols, document outline, git-modified files, with a preview pane and frecency ranking. Works in insert mode too.
-- **Flash-style `s` jump** with letter labels, register and mark peek, a which-key popup for pending prefixes.
+- **Labeled jumps** on `s`, opt-in (flash-style or EasyMotion-style), register and mark peek, a which-key popup for pending prefixes.
 - **Insert mode stays Visual Studio's.** IntelliSense, snippets, Copilot and brace completion are untouched.
 - **Looks** — Neovide-style cursor trail, custom per-mode cursors, smooth scrolling, relative line numbers, and one-command presets: `:VSNeoPreset neovide`, `tokyo_night`, `catppuccin_mocha`, `blade_runner`, `matrix`, `cyberpunk2077`. [Previews and every option.](https://github.com/knilecrack/VSNeo/blob/master/docs/visual-features.md)
 

@@ -22,7 +22,27 @@ internal sealed partial class NvimStateHub
     public IReadOnlyList<OverlayLabel> OverlayLabels { get; private set; }
         = Array.Empty<OverlayLabel>();
 
+    /// <summary>
+    /// The text the active overlay wants dimmed behind its labels (flash.nvim's
+    /// backdrop), in nvim coordinates; null when none. Raises
+    /// <see cref="OverlayLabelsChanged"/> like the labels it is drawn with.
+    /// </summary>
+    public OverlayBackdrop? OverlayBackdrop { get; private set; }
+
     public event Action OverlayLabelsChanged = null!;
+
+    /// <summary>
+    /// vsneo_overlay_backdrop carries [startLine, startByte, endLine, endByte];
+    /// an endByte of -1 runs to the end of that line. Anything else clears it.
+    /// </summary>
+    private void HandleOverlayBackdrop(object[] args)
+    {
+        var m = args != null && args.Length > 0 ? args[0] as object[] : null;
+        OverlayBackdrop = m != null && m.Length >= 4
+            ? new OverlayBackdrop(ToInt(m[0]), ToInt(m[1]), ToInt(m[2]), ToInt(m[3]))
+            : (OverlayBackdrop?)null;
+        OverlayLabelsChanged?.Invoke();
+    }
 
     /// <summary>
     /// vsneo_overlay_active opens or closes an overlay interaction. Closing
@@ -32,8 +52,9 @@ internal sealed partial class NvimStateHub
     private void HandleOverlayActive(object[] args)
     {
         OverlayActive = args != null && args.Length > 0 && ToInt(args[0]) != 0;
-        if (!OverlayActive && OverlayLabels.Count != 0)
+        if (!OverlayActive && (OverlayLabels.Count != 0 || OverlayBackdrop != null))
         {
+            OverlayBackdrop = null;
             OverlayLabels = Array.Empty<OverlayLabel>();
             OverlayLabelsChanged?.Invoke();
         }

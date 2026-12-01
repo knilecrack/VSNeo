@@ -228,7 +228,8 @@ internal sealed class OverlayLabelsAdornment
 
             var session = VSNeo_ExtensionPackage.Session;
             var labels = session?.State.OverlayLabels;
-            if (labels == null || labels.Count == 0 || !_focused)
+            var backdrop = session?.State.OverlayBackdrop;
+            if (labels == null || (labels.Count == 0 && backdrop == null) || !_focused)
             {
                 return;
             }
@@ -243,6 +244,12 @@ internal sealed class OverlayLabelsAdornment
             if (lines == null || lines.Count == 0)
             {
                 return;
+            }
+
+            // First, so the match marks and labels added below draw over it.
+            if (backdrop != null)
+            {
+                DrawBackdrop(backdrop.Value, snapshot, lines);
             }
 
             double fontSize;
@@ -342,6 +349,102 @@ internal sealed class OverlayLabelsAdornment
             // An adornment must never take the editor down with it.
             Log.Write("overlay label redraw failed", ex);
         }
+    }
+
+    // How far the dimmed text fades toward the editor background. Text colors
+    // are Visual Studio's (classification), so the backdrop cannot recolor it
+    // as flash.nvim does; a wash of the background color over it reads the same.
+    private const byte BackdropAlpha = 0xA0;
+
+    /// <summary>
+    /// The wash over [start, end): the rest of the start line, the whole lines
+    /// between, and the end line up to the end column. A range that begins or
+    /// ends off screen runs to that edge of the viewport.
+    /// </summary>
+    private void DrawBackdrop(
+        OverlayBackdrop range, ITextSnapshot snapshot,
+        IWpfTextViewLineCollection lines)
+    {
+        int startLineNo = Math.Max(0, Math.Min(range.StartLine, snapshot.LineCount - 1));
+        int endLineNo = Math.Max(startLineNo, Math.Min(range.EndLine, snapshot.LineCount - 1));
+        var startLine = snapshot.GetLineFromLineNumber(startLineNo);
+        var endLine = snapshot.GetLineFromLineNumber(endLineNo);
+        var start = startLine.Start + Math.Min(ColumnMapper.ByteToChar(startLine, range.StartByte), startLine.Length);
+        var end = range.EndByte < 0
+            ? endLine.End
+            : endLine.Start + Math.Min(ColumnMapper.ByteToChar(endLine, range.EndByte), endLine.Length);
+
+        double left = _view.ViewportLeft, right = _view.ViewportRight;
+        double top = _view.ViewportTop, bottom = _view.ViewportBottom;
+
+        // Null when the position has no laid-out line: scrolled out or folded.
+        var first = lines.GetTextViewLineContainingBufferPosition(start);
+        var last = lines.GetTextViewLineContainingBufferPosition(end);
+        if (first == null && start > lines.LastVisibleLine.End)
+        {
+            return;
+        }
+
+        if (last == null && end < lines.FirstVisibleLine.Start)
+        {
+            return;
+        }
+
+        var geometry = new GeometryGroup { FillRule = FillRule.Nonzero };
+        void Add(double x1, double y1, double x2, double y2)
+        {
+            if (x2 > x1 && y2 > y1)
+            {
+                geometry.Children.Add(new RectangleGeometry(new Rect(x1, y1, x2 - x1, y2 - y1)));
+            }
+        }
+
+        double startX = first == null ? left : Math.Max(left, first.GetExtendedCharacterBounds(start).Left);
+        double endX = last == null || range.EndByte < 0
+            ? right
+            : Math.Min(right, last.GetExtendedCharacterBounds(end).Left);
+
+        if (first != null && last != null && first.Top == last.Top)
+        {
+            Add(startX, first.Top, endX, first.Bottom);
+        }
+        else
+        {
+            double bodyTop = top, bodyBottom = bottom;
+            if (first != null)
+            {
+                Add(startX, first.Top, right, first.Bottom);
+                bodyTop = first.Bottom;
+            }
+
+            if (last != null)
+            {
+                Add(left, last.Top, endX, last.Bottom);
+                bodyBottom = last.Top;
+            }
+
+            Add(left, bodyTop, right, bodyBottom);
+        }
+
+        if (geometry.Children.Count == 0)
+        {
+            return;
+        }
+
+        var color = (_view.Background as SolidColorBrush)?.Color ?? Color.FromRgb(0x1E, 0x1E, 0x1E);
+        var wash = Frozen(Color.FromArgb(BackdropAlpha, color.R, color.G, color.B));
+        var bounds = geometry.Bounds;
+        var image = new Image
+        {
+            Source = new DrawingImage(new GeometryDrawing(wash, null, geometry)),
+            Width = bounds.Width,
+            Height = bounds.Height,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(image, bounds.Left);
+        Canvas.SetTop(image, bounds.Top);
+        _layer.AddAdornment(
+            AdornmentPositioningBehavior.ViewportRelative, null, null, image, null);
     }
 
     private void OnSettingsChanged() => Redraw();

@@ -87,6 +87,26 @@ public readonly struct BufferMark
 /// mark. Run the columns through ColumnMapper before handing to Visual
 /// Studio.
 /// </summary>
+/// <summary>
+/// The range an overlay dims behind its labels: 0-based lines, UTF-8 byte
+/// columns, the end exclusive; an EndByte of -1 runs to the end of EndLine.
+/// </summary>
+public readonly struct OverlayBackdrop
+{
+    public readonly int StartLine;
+    public readonly int StartByte;
+    public readonly int EndLine;
+    public readonly int EndByte;
+
+    public OverlayBackdrop(int startLine, int startByte, int endLine, int endByte)
+    {
+        StartLine = startLine;
+        StartByte = startByte;
+        EndLine = endLine;
+        EndByte = endByte;
+    }
+}
+
 public readonly struct OverlayLabel
 {
     public readonly int Line;

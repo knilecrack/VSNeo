@@ -40,7 +40,7 @@ internal sealed partial class NvimStateHub
         var m = args != null && args.Length > 0 ? args[0] as object[] : null;
         OverlayBackdrop = m != null && m.Length >= 4
             ? new OverlayBackdrop(ToInt(m[0]), ToInt(m[1]), ToInt(m[2]), ToInt(m[3]))
-            : (OverlayBackdrop?)null;
+            : null;
         OverlayLabelsChanged?.Invoke();
     }
 
@@ -52,7 +52,9 @@ internal sealed partial class NvimStateHub
     private void HandleOverlayActive(object[] args)
     {
         OverlayActive = args != null && args.Length > 0 && ToInt(args[0]) != 0;
-        if (!OverlayActive && (OverlayLabels.Count != 0 || OverlayBackdrop != null))
+        // Opening or closing, nothing of the last overlay survives: one that
+        // died mid-prompt must not lend its paint to the next.
+        if (OverlayLabels.Count != 0 || OverlayBackdrop != null)
         {
             OverlayBackdrop = null;
             OverlayLabels = Array.Empty<OverlayLabel>();

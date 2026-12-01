@@ -31,7 +31,9 @@ internal sealed class OverlayLabelsAdornmentProvider : IWpfTextViewCreationListe
 {
     [Export(typeof(AdornmentLayerDefinition))]
     [Name("VSNeoOverlayLabels")]
-    [Order(After = PredefinedAdornmentLayers.Text)]
+    // Under the cursor layers, as the beacon is: the backdrop is a wash over
+    // the text and must not dim the caret or VSNeo's own cursor with it.
+    [Order(After = PredefinedAdornmentLayers.Text, Before = "VSNeoCursorTrail")]
     [TextViewRole(PredefinedTextViewRoles.Document)]
     // MEF populates this through the Export above; nothing in code assigns it.
     internal AdornmentLayerDefinition _layerDefinition = null!;
@@ -249,7 +251,7 @@ internal sealed class OverlayLabelsAdornment
             // First, so the match marks and labels added below draw over it.
             if (backdrop != null)
             {
-                DrawBackdrop(backdrop.Value, snapshot, lines);
+                DrawBackdrop(backdrop, snapshot, lines);
             }
 
             double fontSize;

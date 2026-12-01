@@ -302,6 +302,13 @@ local function pick_jump_label(matches, ch)
   return nil, consumed
 end
 
+--- A line inside a closed fold, other than the one line the fold shows:
+--- Visual Studio draws nothing there, so it is no target for a label.
+local function line_hidden(lnum)
+  local closed = vim.fn.foldclosed(lnum)
+  return closed ~= -1 and closed ~= lnum
+end
+
 --- Nearest first: by line distance from the cursor, then by column.
 local function sort_nearest(matches, cursor)
   table.sort(matches, function(a, b)
@@ -321,8 +328,7 @@ function _G.vsneo.jump_words()
   local cursor = vim.api.nvim_win_get_cursor(0)
   local matches = {}
   for lnum = vim.fn.line('w0'), vim.fn.line('w$') do
-    local closed = vim.fn.foldclosed(lnum)
-    if closed == -1 or closed == lnum then   -- a closed fold shows its first line only
+    if not line_hidden(lnum) then
       local text = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
       local from = 1
       while true do
@@ -355,8 +361,8 @@ function _G.vsneo.jump_words()
   for i, match in ipairs(matches) do match.label = labels[i] end
 
   overlay_active(1)
-  local typed = ''
-  while true do
+  local typed, target = '', nil
+  while not target do
     local items, live = {}, {}
     for _, match in ipairs(matches) do
       if match.label and match.label:sub(1, #typed) == typed then
@@ -371,17 +377,20 @@ function _G.vsneo.jump_words()
     if not ok or #ch ~= 1 then break end   -- a special key cancels; Escape matches no label
     typed = typed .. ch
     for _, match in ipairs(live) do
-      if match.label == typed then
-        vim.cmd("normal! m'")   -- jumplist, so '' walks back
-        vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
-        typed = nil
-        break
-      end
+      if match.label == typed then target = match break end
     end
-    if not typed then break end
   end
   overlay_labels({})
   overlay_active(false)
+  -- After the overlay is closed, and guarded: the buffer can have changed
+  -- under the prompt, and an error here used to leave the overlay open -
+  -- labels painted, Escape and Enter still routed to nvim.
+  if target then
+    pcall(function()
+      vim.cmd("normal! m'")   -- jumplist, so '' walks back
+      vim.api.nvim_win_set_cursor(0, { target.line + 1, target.col })
+    end)
+  end
 end
 
 --- flash-style jump: s, type to narrow the visible matches, press the shown
@@ -397,10 +406,13 @@ function _G.vsneo.jump()
     overlay_active(false)   -- a boolean: 0 is truthy in Lua and would send 1
   end
 
+  -- The overlay closes first, and the landing is guarded: see jump_words.
   local function land(match)
-    vim.cmd("normal! m'")   -- jumplist, so '' walks back
-    vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
     finish()
+    pcall(function()
+      vim.cmd("normal! m'")   -- jumplist, so '' walks back
+      vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
+    end)
   end
 
   local pattern = ''
@@ -410,7 +422,8 @@ function _G.vsneo.jump()
       local cursor = vim.api.nvim_win_get_cursor(0)
       local needle = pattern:lower()
       for lnum = vim.fn.line('w0'), vim.fn.line('w$') do
-        local text = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
+        local text = line_hidden(lnum) and ''
+          or vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
         local from = 1
         while true do
           local start = text:lower():find(needle, from, true)

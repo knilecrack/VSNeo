@@ -129,6 +129,67 @@ eq(cursor(), { 1, 4 }, 'F goes up, and a single match needs no label')
 keys("''")
 eq(cursor()[1], 2, "'' comes back to the origin")
 
+-- Review cases for the repeat. A ; that finds nothing must not leave the
+-- state open to the next cursor move from elsewhere (a mouse click arrives
+-- as a cursor set): f then asks for a character again.
+req('nvim_buf_set_lines', 0, 0, -1, false, { 'one', 'two pat', 'six xix' })
+req('nvim_win_set_cursor', 0, { 2, 0 })
+keys('fp')
+eq(cursor(), { 2, 4 }, 'the only p')
+keys(';')
+eq(cursor(), { 2, 4 }, '; has nowhere to go')
+req('nvim_win_set_cursor', 0, { 3, 0 })
+lua('vim.wait(40)')
+keys('fx')
+eq(cursor(), { 3, 2 }, 'after a move from elsewhere, f reads its character')
+eq(req('nvim_buf_get_lines', 0, 1, 2, false)[1], 'two pat', 'and nothing ran as a command')
+keys('<Esc>')
+
+-- ; at the label prompt is the walk, and the repeat lives on after it
+req('nvim_buf_set_lines', 0, 0, -1, false, text)
+req('nvim_win_set_cursor', 0, { 2, 0 })
+keys('fp')
+keys(';')
+eq(cursor(), { 3, 8 }, '; at the labels goes to the next match')
+keys('f')
+eq(cursor(), { 3, 12 }, 'and f still repeats')
+keys('<Esc>')
+
+-- a search that finds nothing still records its character, as Vim's f does
+req('nvim_win_set_cursor', 0, { 2, 0 })
+keys('fq')
+eq(lua('return vim.fn.getcharsearch().char'), 'q', 'a failed f records its character')
+
+-- matches on lines hidden in a closed fold are no targets
+req('nvim_buf_set_lines', 0, 0, -1, false, { 'start', 'a p', 'b p', 'c p', 'd p' })
+lua('vim.cmd("2,4fold")')
+req('nvim_win_set_cursor', 0, { 1, 0 })
+keys('fp')
+eq(label_at(1), 's', 'the fold line and the line after it: one label')
+eq(label_at(2), vim.NIL, 'nothing inside the fold')
+eq(cursor()[1], 2, 'the first landing is the line the fold shows')
+keys('<Esc>')
+lua('vim.cmd("normal! zE")')
+
+-- a landing that fails (the buffer shrank under the prompt) closes the overlay
+lua([[
+  _G.active = nil
+  local notify = vim.rpcnotify
+  vim.rpcnotify = function(c, method, arg)
+    if method == 'vsneo_overlay_active' then _G.active = arg end
+    return notify(c, method, arg)
+  end
+]])
+lua('vim.g.vsneo_s_jump = "words"')
+req('nvim_buf_set_lines', 0, 0, -1, false, { 'alpha', 'beta' })
+req('nvim_win_set_cursor', 0, { 1, 0 })
+keys('s')
+req('nvim_buf_set_lines', 0, 1, 2, false, {})
+keys('a')
+eq(lua('return _G.active'), 0, 'the overlay closes although the landing failed')
+eq(req('nvim_get_mode').mode, 'n', 'and nvim is back in normal mode')
+lua('vim.g.vsneo_s_jump = true')
+
 -- Word mode (EasyMotion-style): s labels every word start at once.
 lua('vim.g.vsneo_s_jump = "words"')
 req('nvim_buf_set_lines', 0, 0, -1, false, { 'alpha beta', 'gamma (delta)' })

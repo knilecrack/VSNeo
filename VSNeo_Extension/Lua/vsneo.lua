@@ -1680,6 +1680,13 @@ local function pick_jump_label(matches, ch)
   return nil, consumed
 end
 
+--- A line inside a closed fold, other than the one line the fold shows:
+--- Visual Studio draws nothing there, so it is no target for a label.
+local function line_hidden(lnum)
+  local closed = vim.fn.foldclosed(lnum)
+  return closed ~= -1 and closed ~= lnum
+end
+
 --- Nearest first: by line distance from the cursor, then by column.
 local function sort_nearest(matches, cursor)
   table.sort(matches, function(a, b)
@@ -1699,8 +1706,7 @@ function _G.vsneo.jump_words()
   local cursor = vim.api.nvim_win_get_cursor(0)
   local matches = {}
   for lnum = vim.fn.line('w0'), vim.fn.line('w$') do
-    local closed = vim.fn.foldclosed(lnum)
-    if closed == -1 or closed == lnum then   -- a closed fold shows its first line only
+    if not line_hidden(lnum) then
       local text = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
       local from = 1
       while true do
@@ -1733,8 +1739,8 @@ function _G.vsneo.jump_words()
   for i, match in ipairs(matches) do match.label = labels[i] end
 
   overlay_active(1)
-  local typed = ''
-  while true do
+  local typed, target = '', nil
+  while not target do
     local items, live = {}, {}
     for _, match in ipairs(matches) do
       if match.label and match.label:sub(1, #typed) == typed then
@@ -1749,17 +1755,20 @@ function _G.vsneo.jump_words()
     if not ok or #ch ~= 1 then break end   -- a special key cancels; Escape matches no label
     typed = typed .. ch
     for _, match in ipairs(live) do
-      if match.label == typed then
-        vim.cmd("normal! m'")   -- jumplist, so '' walks back
-        vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
-        typed = nil
-        break
-      end
+      if match.label == typed then target = match break end
     end
-    if not typed then break end
   end
   overlay_labels({})
   overlay_active(false)
+  -- After the overlay is closed, and guarded: the buffer can have changed
+  -- under the prompt, and an error here used to leave the overlay open -
+  -- labels painted, Escape and Enter still routed to nvim.
+  if target then
+    pcall(function()
+      vim.cmd("normal! m'")   -- jumplist, so '' walks back
+      vim.api.nvim_win_set_cursor(0, { target.line + 1, target.col })
+    end)
+  end
 end
 
 --- flash-style jump: s, type to narrow the visible matches, press the shown
@@ -1775,10 +1784,13 @@ function _G.vsneo.jump()
     overlay_active(false)   -- a boolean: 0 is truthy in Lua and would send 1
   end
 
+  -- The overlay closes first, and the landing is guarded: see jump_words.
   local function land(match)
-    vim.cmd("normal! m'")   -- jumplist, so '' walks back
-    vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
     finish()
+    pcall(function()
+      vim.cmd("normal! m'")   -- jumplist, so '' walks back
+      vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
+    end)
   end
 
   local pattern = ''
@@ -1788,7 +1800,8 @@ function _G.vsneo.jump()
       local cursor = vim.api.nvim_win_get_cursor(0)
       local needle = pattern:lower()
       for lnum = vim.fn.line('w0'), vim.fn.line('w$') do
-        local text = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
+        local text = line_hidden(lnum) and ''
+          or vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
         local from = 1
         while true do
           local start = text:lower():find(needle, from, true)
@@ -1876,50 +1889,74 @@ local CHAR_LABEL_EXCLUDE = 'hjkliardc'
 -- runs, and only typed keys count: the normal! commands the jump itself
 -- runs must not end the state it is about to set.
 -- A cursor that moves by anything else ends it too - a mouse click arrives
--- as a cursor set over RPC, no key at all: `moving` is raised by the jump
--- and by each key of the walk, and a CursorMoved that finds it down was
--- someone else's.
-local char_repeat = nil   -- { key, ch, forward, till, moving }
+-- as a cursor set over RPC, no key at all. So the state holds the position
+-- the walk left the cursor at, and a CursorMoved anywhere else ends it. A
+-- typed ; or , moves natively: `moving` lets the next settle - its
+-- CursorMoved, or the scheduled one when it found nothing and no
+-- CursorMoved comes - record the new place instead. (A flag alone stayed
+-- up after a ; that went nowhere, and the next click was taken for it.)
+local char_repeat = nil   -- { key, ch, forward, till, pos, moving }
+local function char_repeat_here(r)
+  r.pos = vim.api.nvim_win_get_cursor(0)
+  r.moving = false
+end
+local function char_repeat_settle(r)
+  if char_repeat ~= r then return end
+  local pos = vim.api.nvim_win_get_cursor(0)
+  if r.moving then
+    char_repeat_here(r)
+  elseif pos[1] ~= r.pos[1] or pos[2] ~= r.pos[2] then
+    char_repeat = nil
+  end
+end
 vim.on_key(function(_, typed)
   local r = char_repeat
   if not r or not typed or typed == '' then return end
-  if typed == ';' or typed == ',' or typed == r.key:lower() or typed == r.key:upper() then
+  if typed == ';' or typed == ',' then
     r.moving = true
-  else
+    vim.schedule(function() char_repeat_settle(r) end)
+  elseif typed ~= r.key:lower() and typed ~= r.key:upper() then
     char_repeat = nil
   end
 end)
 vim.api.nvim_create_autocmd('CursorMoved', {
   group = vim.api.nvim_create_augroup('vsneo_char_repeat', { clear = true }),
   callback = function()
-    local r = char_repeat
-    if not r then return end
-    if r.moving then r.moving = false else char_repeat = nil end
+    if char_repeat then char_repeat_settle(char_repeat) end
   end,
 })
 
 --- One repeat step, as the native motion would take it if it crossed lines
 --- (and so past the window too). search() applies 'ignorecase'/'smartcase'.
+--- Matches on lines hidden in a closed fold are passed over.
 local function char_repeat_step(key)
   local r = char_repeat
   local forward = r.forward == (key == key:lower())
   local origin = vim.api.nvim_win_get_cursor(0)
-  r.moving = true   -- a fed key raised nothing in on_key
   -- t and T rest one short of a match: step onto it first, or the search
   -- finds the same one again.
   if r.till then vim.cmd('normal! ' .. (forward and 'l' or 'h')) end
   local pattern = '\\V' .. (r.ch == '\\' and '\\\\' or r.ch)
-  if vim.fn.search(pattern, forward and 'W' or 'bW') == 0 then
+  local flags = forward and 'W' or 'bW'
+  local found = vim.fn.search(pattern, flags)
+  while found ~= 0 and line_hidden(found) do found = vim.fn.search(pattern, flags) end
+  if found == 0 then
     vim.api.nvim_win_set_cursor(0, origin)
-    r.moving = false   -- nowhere to go: no CursorMoved will lower it
   elseif r.till then
     vim.cmd('normal! ' .. (forward and 'h' or 'l'))
   end
+  char_repeat_here(r)
 end
 
 local function jump_char_window(key, ch)
   local cursor = vim.api.nvim_win_get_cursor(0)
   local forward = key == 'f' or key == 't'
+  -- Before the search, found or not, as Vim's own f records its character:
+  -- a failed fq must not leave ; repeating the search before it.
+  vim.fn.setcharsearch({
+    char = ch, forward = forward and 1 or 0,
+    ['until'] = (key == 't' or key == 'T') and 1 or 0,
+  })
   local fold = vim.o.ignorecase and not (vim.o.smartcase and ch:find('%u'))
   local needle = fold and ch:lower() or ch
   -- In buffer order, cut at the cursor; reversed below for F and T, so
@@ -1928,7 +1965,8 @@ local function jump_char_window(key, ch)
   local first = forward and cursor[1] or vim.fn.line('w0')
   local last = forward and vim.fn.line('w$') or cursor[1]
   for lnum = first, last do
-    local text = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
+    local text = line_hidden(lnum) and ''
+      or vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
     if fold then text = text:lower() end
     local from = 1
     while true do
@@ -1947,21 +1985,24 @@ local function jump_char_window(key, ch)
     end
   end
 
+  local repeating = { key = key, ch = ch, forward = forward, till = key == 't' or key == 'T' }
+  -- Guarded: the label landing runs after a prompt, and the buffer can have
+  -- changed under it.
   local function land(match)
-    vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
-    if key == 't' or key == 'T' then vim.cmd('normal! ' .. (forward and 'h' or 'l')) end
+    pcall(function()
+      vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
+      if repeating.till then vim.cmd('normal! ' .. (forward and 'h' or 'l')) end
+    end)
+    char_repeat = repeating
+    char_repeat_here(repeating)
   end
 
   vim.cmd("normal! m'")   -- once, at the origin: '' walks back to it
-  vim.fn.setcharsearch({
-    char = ch, forward = forward and 1 or 0,
-    ['until'] = (key == 't' or key == 'T') and 1 or 0,
-  })
-  local repeating = { key = key, ch = ch, forward = forward, till = key == 't' or key == 'T' }
   land(matches[1])
-  repeating.moving = true
-  char_repeat = repeating
   if #matches == 1 then return end
+  -- State goes out on CursorMoved, which cannot fire inside a mapping:
+  -- without this the caret stayed at the origin behind the labels.
+  push()
 
   -- The first match is where the cursor now is: marked, not labeled. The
   -- motion's own letter repeats instead of labeling.
@@ -1982,10 +2023,14 @@ local function jump_char_window(key, ch)
   overlay_active(false)
 
   if not ok or pick == '\27' or consumed then return end   -- stay on the first
-  if match then
-    land(match)
-    repeating.moving = true
-    char_repeat = repeating   -- the label key, typed, ended it
+  -- The label key, typed, ended the repeat: land sets it again.
+  if match then land(match) return end
+  -- ; and , are the walk itself. Fed back they would move natively with no
+  -- typed key behind them, and the CursorMoved that follows ended the repeat.
+  if pick == ';' or pick == ',' then
+    if char_repeat == repeating then
+      char_repeat_step(pick == ';' and key:lower() or key:upper())
+    end
     return
   end
   vim.api.nvim_feedkeys(pick, 'm', false)

@@ -82,16 +82,12 @@ public readonly struct BufferMark
 }
 
 /// <summary>
-/// One label an overlay interaction wants drawn: text over the given byte
-/// span, in nvim coordinates. An empty text draws only the background
-/// mark. Run the columns through ColumnMapper before handing to Visual
-/// Studio.
-/// </summary>
-/// <summary>
 /// The range an overlay dims behind its labels: 0-based lines, UTF-8 byte
 /// columns, the end exclusive; an EndByte of -1 runs to the end of EndLine.
+/// A class, not a struct: it is written on the RPC read thread and read on
+/// the UI thread, and a reference is replaced in one step.
 /// </summary>
-public readonly struct OverlayBackdrop
+public sealed class OverlayBackdrop
 {
     public readonly int StartLine;
     public readonly int StartByte;
@@ -107,6 +103,12 @@ public readonly struct OverlayBackdrop
     }
 }
 
+/// <summary>
+/// One label an overlay interaction wants drawn: text over the given byte
+/// span, in nvim coordinates. An empty text draws only the background
+/// mark. Run the columns through ColumnMapper before handing to Visual
+/// Studio.
+/// </summary>
 public readonly struct OverlayLabel
 {
     public readonly int Line;

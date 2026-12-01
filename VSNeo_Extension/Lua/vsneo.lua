@@ -1233,20 +1233,27 @@ _G.vsneo = {
   -- Studio is about to show (:b, gf, a plugin loaded it). Naming a fresh
   -- buffer the same path fails with E95, so the extension asks here first and
   -- adopts the existing one. Returns the buffer number, or 0.
-  -- The buffer may exist unloaded: a quickfix list (Seeky's Ctrl+Q export)
-  -- creates one per file without reading it. nvim_buf_attach fails on an
-  -- unloaded buffer, and the mirror then never heard nvim's edits - dw, cw
-  -- and every operator did nothing until the document was reopened. Load it
-  -- here; the prime overwrites what was read from disk.
   find_buffer = function(path)
     local wanted = normalize_path(path)
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
-      if normalize_path(vim.api.nvim_buf_get_name(b)) == wanted then
-        if not vim.api.nvim_buf_is_loaded(b) then vim.fn.bufload(b) end
-        return b
-      end
+      if normalize_path(vim.api.nvim_buf_get_name(b)) == wanted then return b end
     end
     return 0
+  end,
+
+  -- BufferMirror's prime, before nvim_buf_attach. A buffer can be unloaded
+  -- here: a quickfix list (Seeky's Ctrl+Q export) creates one per file
+  -- without reading it, and :bd/:bunload unload a mirrored one. Attach
+  -- refuses an unloaded buffer, and the mirror then never heard nvim's edits
+  -- - dw, cw and every operator did nothing until the document was reopened.
+  -- pcall: an erroring BufRead/FileType autocmd still leaves it loaded.
+  -- Visual Studio owns the file, so a read-only file on disk must not make
+  -- the prime raise W10 (a one-second stall), and a buffer the quickfix list
+  -- created unlisted belongs in :ls like any other document.
+  ready_buffer = function(buf)
+    if not vim.api.nvim_buf_is_loaded(buf) then pcall(vim.fn.bufload, buf) end
+    vim.bo[buf].readonly = false
+    vim.bo[buf].buflisted = true
   end,
 
   -- Digest of the whole buffer for BufferMirror's settle check, as
@@ -5167,4 +5174,4 @@ end
 
 -- The extension checks this after nvim_exec_lua: bump it together with
 -- Nvim/NvimProtocol.cs when the rpcnotify/rpcrequest contract changes.
-return 3
+return 4

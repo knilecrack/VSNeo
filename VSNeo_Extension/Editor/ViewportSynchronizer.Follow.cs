@@ -88,6 +88,17 @@ internal sealed partial class ViewportSynchronizer
             return false;
         }
 
+        // The caret's edge glide (CursorSynchronizer.KeepScrollPadding) is
+        // already headed past this; checked mid-flight the padding looks
+        // missing, and correcting it would snap the glide. Its landing is
+        // captured and sent to nvim like any layout.
+        if (SmoothScroller.IsAnimating(view))
+        {
+            Infrastructure.Log.Key("scroll: nvim top " + nvimTop + " follows cursor " + cursor
+                + " - a glide is under way");
+            return true;
+        }
+
         int currentTop = lines.FirstVisibleLine.Start.GetContainingLine().LineNumber;
         var cursorPoint = snapshot.GetLineFromLineNumber(cursor).Start;
         var cursorLine = lines.GetTextViewLineContainingBufferPosition(cursorPoint);

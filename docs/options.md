@@ -150,7 +150,9 @@ Neovide's cursor animation: the cursor smears from where it was to where it is.
 ## Smooth scrolling
 
 For scrolls nvim asks for (`<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `zz`, `zt`,
-`zb`, `<C-e>`, `<C-y>`, far jumps). Mouse-wheel scrolling stays Visual Studio's.
+`zb`, `<C-e>`, `<C-y>`, far jumps), and for `j`/`k` past the window edge,
+which glides at most 0.1 s per step so a held key keeps the view on the
+cursor. Mouse-wheel scrolling stays Visual Studio's.
 
 | Option | Default | |
 |---|---|---|

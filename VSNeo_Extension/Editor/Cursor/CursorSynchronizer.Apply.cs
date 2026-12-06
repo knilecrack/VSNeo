@@ -323,9 +323,11 @@ internal sealed partial class CursorSynchronizer
                 // nvim's window, which always contains nvim's cursor, and
                 // an instant EnsureVisible mid-flight would yank the view
                 // to the caret and then back into the animation.
-                if (!SmoothScroller.IsAnimating(view))
+                // An edge step glides (and retargets a running glide), so
+                // it runs either way; EnsureVisible only at rest.
+                if (!KeepScrollPadding(view, fromLine, target.GetContainingLine().LineNumber)
+                    && !SmoothScroller.IsAnimating(view))
                 {
-                    KeepScrollPadding(view, fromLine, target.GetContainingLine().LineNumber);
                     view.Caret.EnsureVisible();
                 }
             }
@@ -484,34 +486,34 @@ internal sealed partial class CursorSynchronizer
     }
 
     /// <summary>
-    /// Scrolls the 'scrolloff' padding into view together with the caret, in
-    /// one layout. EnsureVisible alone stops the caret at the bare edge, and
-    /// nvim's follow-scroll then nudged the view again for the padding: two
-    /// layouts and two visible steps per j at the edge, the "lag" of
-    /// scrolloff=1. With the padding already on screen, that report finds it
-    /// satisfied (ViewportSynchronizer.HandleFollowScroll) and only syncs
-    /// the topline. Single steps only - a jump is nvim's to position - and
-    /// never onto a line inside a collapsed region, which has no row of its
-    /// own; the follow-scroll handles both as before. UI thread.
+    /// Scrolls a j/k step past the window edge, 'scrolloff' padding
+    /// included; true when a glide took it (no EnsureVisible then). EnsureVisible alone
+    /// stopped the caret at the bare edge, and nvim's follow-scroll then
+    /// nudged the view again for the padding: two layouts and two visible
+    /// steps per j, the "lag" of scrolloff=1. Here it is one move, and the
+    /// follow report finds the padding satisfied
+    /// (ViewportSynchronizer.HandleFollowScroll) or a glide running.
+    ///
+    /// With smooth scrolling on the move glides (Neovide), and a held key
+    /// retargets the running glide instead of restarting it; otherwise it is
+    /// one instant layout. Single steps only - a jump is nvim's to position
+    /// - and never onto a line inside a collapsed region, which has no row
+    /// of its own; the follow-scroll handles both as before. UI thread.
     /// </summary>
-    private static void KeepScrollPadding(IWpfTextView view, int fromLine, int toLine)
+    private static bool KeepScrollPadding(IWpfTextView view, int fromLine, int toLine)
     {
         int step = toLine - fromLine;
-        int padding = VSNeo_ExtensionPackage.Session?.State.Scrolloff ?? 0;
-        if (padding <= 0 || step == 0 || step < -2 || step > 2 || view.LineHeight <= 0)
+        if (step == 0 || step < -2 || step > 2 || view.LineHeight <= 0)
         {
-            return;
+            return false;
         }
 
         int rows = (int)(view.ViewportHeight / view.LineHeight);
-        padding = Math.Min(padding, Math.Max(0, (rows - 1) / 2));
+        int padding = Math.Min(VSNeo_ExtensionPackage.Session?.State.Scrolloff ?? 0,
+                               Math.Max(0, (rows - 1) / 2));
         int edgeLine = step > 0
             ? Math.Min(view.TextSnapshot.LineCount - 1, toLine + padding)
             : Math.Max(0, toLine - padding);
-        if (padding == 0 || edgeLine == toLine)
-        {
-            return;   // no padding asked for, or the file ends first
-        }
 
         var lines = view.TextViewLines;
         var edge = view.TextSnapshot.GetLineFromLineNumber(edgeLine).Start;
@@ -519,16 +521,31 @@ internal sealed partial class CursorSynchronizer
                 edge, Microsoft.VisualStudio.Text.PointTrackingMode.Positive,
                 Microsoft.VisualStudio.Text.PositionAffinity.Successor, view.VisualSnapshot) == null)
         {
-            return;   // hidden in a collapsed region
+            return false;   // hidden in a collapsed region
         }
 
+        var scroller = SmoothScroller.For(view);
+        bool gliding = SmoothScroller.IsAnimating(view);
         var edgeView = lines.GetTextViewLineContainingBufferPosition(edge);
-        if (edgeView != null && edgeView.VisibilityState == VisibilityState.FullyVisible)
+        if (!gliding && edgeView != null && edgeView.VisibilityState == VisibilityState.FullyVisible)
         {
-            return;   // padding already on screen
+            return false;   // already on screen: nothing to scroll
         }
 
+        if (scroller.GlideToShow(edgeLine, step > 0))
+        {
+            return true;
+        }
+
+        if (gliding)
+        {
+            return false;   // a glide we cannot retarget: leave it to land
+        }
+
+        // Instant: the vertical move is done, and false lets EnsureVisible
+        // still bring a long line's caret column into view horizontally.
         view.DisplayTextLineContainingBufferPosition(
             edge, 0.0, step > 0 ? ViewRelativePosition.Bottom : ViewRelativePosition.Top);
+        return false;
     }
 }

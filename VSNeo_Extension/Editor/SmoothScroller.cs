@@ -135,6 +135,92 @@ internal sealed class SmoothScroller
         return true;
     }
 
+    /// <summary>
+    /// Longest glide for a j/k step past the edge. A held key retargets the
+    /// spring every repeat, and the view trails the caret by about half the
+    /// length; at the user's 0.3 s that was several lines, the caret off
+    /// screen. ponytail: a constant, make it an option if anyone asks.
+    /// </summary>
+    private const int StepGlideMs = 100;
+
+    private int _restRows;       // full rows on screen, measured while at rest
+
+    /// <summary>
+    /// Glides the view just far enough that <paramref name="editLine"/> is on
+    /// screen at the bottom (<paramref name="below"/>) or top edge - the
+    /// Neovide feel for j/k past the edge, where Visual Studio would jump a
+    /// line per key. Measured against the glide's target while one runs, so
+    /// a held key keeps moving the same spring instead of restarting it.
+    /// False when animation is off; the caller scrolls instantly. UI thread.
+    /// </summary>
+    public bool GlideToShow(int editLine, bool below)
+    {
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        int ms = Math.Min(state?.ScrollAnimationMs ?? 0, StepGlideMs);
+        if (ms <= 0 || !SystemParameters.ClientAreaAnimation
+            || Infrastructure.RenderTier.ReduceEffects(_view.VisualElement)
+            || _view.IsClosed || _view.InLayout)
+        {
+            return false;
+        }
+
+        var lines = _view.TextViewLines;
+        if (lines == null || lines.Count == 0 || !TryGetCurrentPosition(out double current))
+        {
+            return false;
+        }
+
+        // Mid-glide the layout is fractional and shows a row less; the rows
+        // that fit come from the last layout at rest. CodeLens makes them
+        // fewer than ViewportHeight / LineHeight, hence counted, not computed.
+        if (!_animating || _restRows <= 0)
+        {
+            int first = VisualLineOfPoint(lines.FirstVisibleLine.Start);
+            int last = -1;
+            for (int i = lines.Count - 1; i >= 0; i--)
+            {
+                if (lines[i].VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.FullyVisible)
+                {
+                    last = VisualLineOfPoint(lines[i].Start);
+                    break;
+                }
+            }
+
+            if (first < 0 || last < first)
+            {
+                return false;
+            }
+
+            _restRows = last - first + 1;
+        }
+
+        int target = VisualLineOf(editLine);
+        if (target < 0)
+        {
+            return false;
+        }
+
+        int top = _animating ? _target : (int)Math.Round(current);
+        int wanted = below ? Math.Max(top, target - _restRows + 1) : Math.Min(top, target);
+        if (wanted == top)
+        {
+            return true;   // already on screen, or will be when the glide lands
+        }
+
+        if (!_animating)
+        {
+            _position = current;
+            _velocity = 0;
+        }
+
+        _target = wanted;
+        _length = ms / 1000.0;
+        _elapsed = 0;
+        _animating = true;
+        StartFrames();
+        return true;
+    }
+
     /// <summary>Stops where it is. The view stays put; nothing snaps.</summary>
     public void Cancel()
     {

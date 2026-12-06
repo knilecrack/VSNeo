@@ -68,6 +68,7 @@ internal sealed class SmoothScroller
     /// </summary>
     public bool ScrollTo(int editLine)
     {
+        _ensureLine = -1;   // nvim's scroll: its topline is exact
         var state = VSNeo_ExtensionPackage.Session?.State;
         int ms = state?.ScrollAnimationMs ?? 0;
         if (ms <= 0 || !SystemParameters.ClientAreaAnimation)
@@ -144,6 +145,8 @@ internal sealed class SmoothScroller
     private const int StepGlideMs = 100;
 
     private int _restRows;       // full rows on screen, measured while at rest
+    private int _ensureLine = -1; // edit line an edge glide must leave on screen
+    private bool _ensureBelow;
 
     /// <summary>
     /// Glides the view just far enough that <paramref name="editLine"/> is on
@@ -175,14 +178,21 @@ internal sealed class SmoothScroller
         // fewer than ViewportHeight / LineHeight, hence counted, not computed.
         if (!_animating || _restRows <= 0)
         {
-            int first = VisualLineOfPoint(lines.FirstVisibleLine.Start);
-            int last = -1;
-            for (int i = lines.Count - 1; i >= 0; i--)
+            // Fully visible lines only, at both ends: after an instant
+            // scroll to the bottom edge the first line is cut off, and
+            // counting it made the glide land a line short.
+            int first = -1, last = -1;
+            for (int i = 0; i < lines.Count; i++)
             {
                 if (lines[i].VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.FullyVisible)
                 {
-                    last = VisualLineOfPoint(lines[i].Start);
-                    break;
+                    int visual = VisualLineOfPoint(lines[i].Start);
+                    if (first < 0)
+                    {
+                        first = visual;
+                    }
+
+                    last = visual;
                 }
             }
 
@@ -199,6 +209,9 @@ internal sealed class SmoothScroller
         {
             return false;
         }
+
+        _ensureLine = editLine;
+        _ensureBelow = below;
 
         int top = _animating ? _target : (int)Math.Round(current);
         int wanted = below ? Math.Max(top, target - _restRows + 1) : Math.Min(top, target);
@@ -226,6 +239,7 @@ internal sealed class SmoothScroller
     {
         _animating = false;
         _velocity = 0;
+        _ensureLine = -1;
         StopFrames();
     }
 
@@ -351,6 +365,22 @@ internal sealed class SmoothScroller
         StopFrames();
         Show(target);
         _lastShown = double.NaN;
+
+        // An edge glide's target is counted in rows, and a taller line
+        // (CodeLens) or a miscount leaves the line it was for just off
+        // screen. Land it exactly, as the instant path does.
+        int ensure = _ensureLine;
+        _ensureLine = -1;
+        if (ensure >= 0 && ensure < _view.TextSnapshot.LineCount)
+        {
+            var point = _view.TextSnapshot.GetLineFromLineNumber(ensure).Start;
+            var line = _view.TextViewLines?.GetTextViewLineContainingBufferPosition(point);
+            if (line == null || line.VisibilityState != Microsoft.VisualStudio.Text.Formatting.VisibilityState.FullyVisible)
+            {
+                _view.DisplayTextLineContainingBufferPosition(
+                    point, 0.0, _ensureBelow ? ViewRelativePosition.Bottom : ViewRelativePosition.Top);
+            }
+        }
     }
 
     private void Show(double position)

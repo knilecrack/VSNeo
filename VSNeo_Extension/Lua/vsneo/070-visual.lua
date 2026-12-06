@@ -239,7 +239,9 @@ vim.api.nvim_create_autocmd('SourcePost', {
 local last_scrolloff
 local function send_scrolloff()
   local value = math.max(0, vim.wo.scrolloff)
-  local edge_jump = vim.g.vsneo_edge_jump and 1 or 0
+  -- 0 is truthy in Lua: `let g:vsneo_edge_jump = 0` must stay off.
+  local v = vim.g.vsneo_edge_jump
+  local edge_jump = (v == true or v == 1) and 1 or 0
   local key = value .. ':' .. edge_jump
   if key == last_scrolloff then return end
   last_scrolloff = key

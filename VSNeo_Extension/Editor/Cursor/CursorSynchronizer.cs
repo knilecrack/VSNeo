@@ -50,6 +50,7 @@ internal sealed partial class CursorSynchronizer
     private IWpfTextView? _activeView;         // UI thread only; null again after Detach
     private NvimStateHub _subscribedTo = null!; // UI thread only; bound by SetActiveView
     private bool _applying;                    // UI thread only
+    private int _lastAppliedLine = -1;         // UI thread only; nvim's line as last applied
     private bool _mouseDown;                   // UI thread only; left button held on the view
 
     /// <summary>

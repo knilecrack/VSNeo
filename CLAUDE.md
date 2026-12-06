@@ -581,9 +581,12 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   pushes its effective window-local value; follow-scroll recognition uses that
   offset and VS's laid-out lines check the padding. Half-screen edge
   amplification is opt-in (`vim.g.vsneo_edge_jump`, scrolloff 0 only); by
-  default `j` at the edge scrolls one line, as in Vim. The caret apply
-  scrolls the padding into view with the caret (`KeepScrollPadding`), so an
-  edge step is one layout and nvim's follow report finds it satisfied. External toplines retain nvim's native
+  default `j` at the edge scrolls one line, as in Vim. nvim's scroll report
+  arrives before the caret update of the same push, so `HandleFollowScroll`
+  takes the edge step, padding included, in one move; with smooth scrolling
+  on it glides (`SmoothScroller.GlideToShow`, at most 0.1 s), and a held key
+  retargets the running glide. The caret apply (`KeepScrollPadding`) covers
+  the steps nvim did not scroll for (CodeLens: the view holds fewer lines). External toplines retain nvim's native
   padding correction: temporarily zeroing and restoring the option does not
   work because restoring it immediately adjusts the window again.
   nvim does not service RPC between the keys of a sequence (`gg`, `dw`, `"a`),

@@ -314,9 +314,14 @@ internal sealed partial class CursorSynchronizer
             // so Ctrl+V left the view in box mode with no way back out, and the
             // editor stayed that way for good. The selection has to be reconciled
             // on every update, whether or not the caret moved.
+            // The step is nvim's: in visual mode the caret sits at the
+            // selection's end (linewise V: the next line's start), not on
+            // nvim's previous cursor line.
+            int toLine = target.GetContainingLine().LineNumber;
+            int fromLine = _lastAppliedLine;
+            _lastAppliedLine = toLine;
             if (view.Caret.Position.BufferPosition != target)
             {
-                int fromLine = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber;
                 view.Caret.MoveTo(target);
 
                 // Not while a smooth scroll is under way: it is headed for
@@ -325,7 +330,7 @@ internal sealed partial class CursorSynchronizer
                 // to the caret and then back into the animation.
                 // An edge step glides (and retargets a running glide), so
                 // it runs either way; EnsureVisible only at rest.
-                if (!KeepScrollPadding(view, fromLine, target.GetContainingLine().LineNumber)
+                if ((fromLine < 0 || !KeepScrollPadding(view, fromLine, toLine))
                     && !SmoothScroller.IsAnimating(view))
                 {
                     view.Caret.EnsureVisible();
@@ -486,19 +491,21 @@ internal sealed partial class CursorSynchronizer
     }
 
     /// <summary>
-    /// Scrolls a j/k step past the window edge, 'scrolloff' padding
-    /// included; true when a glide took it (no EnsureVisible then). EnsureVisible alone
-    /// stopped the caret at the bare edge, and nvim's follow-scroll then
-    /// nudged the view again for the padding: two layouts and two visible
-    /// steps per j, the "lag" of scrolloff=1. Here it is one move, and the
-    /// follow report finds the padding satisfied
-    /// (ViewportSynchronizer.HandleFollowScroll) or a glide running.
+    /// The caret's half of a j/k step past the window edge, 'scrolloff'
+    /// padding included; true when a glide took it (no EnsureVisible then).
     ///
-    /// With smooth scrolling on the move glides (Neovide), and a held key
-    /// retargets the running glide instead of restarting it; otherwise it is
+    /// nvim's scroll report of the same push runs first, and when nvim
+    /// scrolled, ViewportSynchronizer.HandleFollowScroll has already taken
+    /// the step (or started the glide) - this then finds the padding on
+    /// screen, or retargets the running glide. It does the step itself
+    /// when nvim did not scroll: CodeLens makes the view hold fewer lines
+    /// than nvim's window, and EnsureVisible alone stopped the caret at the
+    /// bare edge with no padding.
+    ///
+    /// With smooth scrolling on the move glides (Neovide); otherwise it is
     /// one instant layout. Single steps only - a jump is nvim's to position
     /// - and never onto a line inside a collapsed region, which has no row
-    /// of its own; the follow-scroll handles both as before. UI thread.
+    /// of its own. UI thread.
     /// </summary>
     private static bool KeepScrollPadding(IWpfTextView view, int fromLine, int toLine)
     {
@@ -508,16 +515,39 @@ internal sealed partial class CursorSynchronizer
             return false;
         }
 
-        int rows = (int)(view.ViewportHeight / view.LineHeight);
+        // Right after a remote edit (yyp, the drain's ReapplyAfterEdit) the
+        // view has not laid out the new snapshot yet, and asking the old
+        // line collection about a new-snapshot point throws. EnsureVisible
+        // copes; the follow-scroll repairs any padding.
+        var lines = view.TextViewLines;
+        var snapshot = view.TextSnapshot;
+        if (lines == null || lines.Count == 0 || view.InLayout
+            || lines.FormattedSpan.Snapshot != snapshot)
+        {
+            return false;
+        }
+
+        // Rows that actually fit, not ViewportHeight / LineHeight: CodeLens
+        // strips and wrapped lines make them fewer, and a padding of half
+        // the computed height parked the caret off centre, jumping the view
+        // on every change of direction under scrolloff=999.
+        int rows = 0;
+        foreach (var l in lines)
+        {
+            if (l.VisibilityState == VisibilityState.FullyVisible)
+            {
+                rows++;
+            }
+        }
+
         int padding = Math.Min(VSNeo_ExtensionPackage.Session?.State.Scrolloff ?? 0,
                                Math.Max(0, (rows - 1) / 2));
         int edgeLine = step > 0
-            ? Math.Min(view.TextSnapshot.LineCount - 1, toLine + padding)
+            ? Math.Min(snapshot.LineCount - 1, toLine + padding)
             : Math.Max(0, toLine - padding);
 
-        var lines = view.TextViewLines;
-        var edge = view.TextSnapshot.GetLineFromLineNumber(edgeLine).Start;
-        if (lines == null || view.BufferGraph.MapUpToSnapshot(
+        var edge = snapshot.GetLineFromLineNumber(edgeLine).Start;
+        if (view.BufferGraph.MapUpToSnapshot(
                 edge, Microsoft.VisualStudio.Text.PointTrackingMode.Positive,
                 Microsoft.VisualStudio.Text.PositionAffinity.Successor, view.VisualSnapshot) == null)
         {

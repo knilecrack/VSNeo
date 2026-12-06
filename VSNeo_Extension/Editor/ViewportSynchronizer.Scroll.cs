@@ -149,8 +149,12 @@ internal sealed partial class ViewportSynchronizer
         // Studio has since scrolled past it, and applying the stale copy
         // would drag the view back. Consumed so a later, genuine nvim
         // scroll to the same line is not also swallowed.
+        // Only recent sends count: an entry nvim never echoed (it already
+        // had that topline) must not swallow a scroll there much later.
         lock (_sentEchoes)
         {
+            long cutoff = DateTime.UtcNow.Ticks - EchoWindowTicks;
+            _sentEchoes.RemoveAll(e => e.Value < cutoff);
             for (int i = 0; i < _sentEchoes.Count; i++)
             {
                 if (_sentEchoes[i].Key == topLine)

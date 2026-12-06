@@ -522,6 +522,21 @@ _G.vsneo = {
     return 0
   end,
 
+  -- BufferMirror's prime, before nvim_buf_attach. A buffer can be unloaded
+  -- here: a quickfix list (Seeky's Ctrl+Q export) creates one per file
+  -- without reading it, and :bd/:bunload unload a mirrored one. Attach
+  -- refuses an unloaded buffer, and the mirror then never heard nvim's edits
+  -- - dw, cw and every operator did nothing until the document was reopened.
+  -- pcall: an erroring BufRead/FileType autocmd still leaves it loaded.
+  -- Visual Studio owns the file, so a read-only file on disk must not make
+  -- the prime raise W10 (a one-second stall), and a buffer the quickfix list
+  -- created unlisted belongs in :ls like any other document.
+  ready_buffer = function(buf)
+    if not vim.api.nvim_buf_is_loaded(buf) then pcall(vim.fn.bufload, buf) end
+    vim.bo[buf].readonly = false
+    vim.bo[buf].buflisted = true
+  end,
+
   -- Digest of the whole buffer for BufferMirror's settle check, as
   -- [sha256, lineCount]. The '\n' join mirrors how the C# side joins its
   -- lines, so equal hashes mean equal line arrays - and the settled case

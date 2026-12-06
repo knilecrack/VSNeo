@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Text.Editor;
+using Microsoft.VisualStudio.Text.Formatting;
 using VSNeo_Extension.Infrastructure;
 using VSNeo_Extension.Nvim;
 
@@ -315,6 +316,7 @@ internal sealed partial class CursorSynchronizer
             // on every update, whether or not the caret moved.
             if (view.Caret.Position.BufferPosition != target)
             {
+                int fromLine = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber;
                 view.Caret.MoveTo(target);
 
                 // Not while a smooth scroll is under way: it is headed for
@@ -323,6 +325,7 @@ internal sealed partial class CursorSynchronizer
                 // to the caret and then back into the animation.
                 if (!SmoothScroller.IsAnimating(view))
                 {
+                    KeepScrollPadding(view, fromLine, target.GetContainingLine().LineNumber);
                     view.Caret.EnsureVisible();
                 }
             }
@@ -478,5 +481,54 @@ internal sealed partial class CursorSynchronizer
         _samples = 0;
         _totalMs = 0;
         _maxMs = 0;
+    }
+
+    /// <summary>
+    /// Scrolls the 'scrolloff' padding into view together with the caret, in
+    /// one layout. EnsureVisible alone stops the caret at the bare edge, and
+    /// nvim's follow-scroll then nudged the view again for the padding: two
+    /// layouts and two visible steps per j at the edge, the "lag" of
+    /// scrolloff=1. With the padding already on screen, that report finds it
+    /// satisfied (ViewportSynchronizer.HandleFollowScroll) and only syncs
+    /// the topline. Single steps only - a jump is nvim's to position - and
+    /// never onto a line inside a collapsed region, which has no row of its
+    /// own; the follow-scroll handles both as before. UI thread.
+    /// </summary>
+    private static void KeepScrollPadding(IWpfTextView view, int fromLine, int toLine)
+    {
+        int step = toLine - fromLine;
+        int padding = VSNeo_ExtensionPackage.Session?.State.Scrolloff ?? 0;
+        if (padding <= 0 || step == 0 || step < -2 || step > 2 || view.LineHeight <= 0)
+        {
+            return;
+        }
+
+        int rows = (int)(view.ViewportHeight / view.LineHeight);
+        padding = Math.Min(padding, Math.Max(0, (rows - 1) / 2));
+        int edgeLine = step > 0
+            ? Math.Min(view.TextSnapshot.LineCount - 1, toLine + padding)
+            : Math.Max(0, toLine - padding);
+        if (padding == 0 || edgeLine == toLine)
+        {
+            return;   // no padding asked for, or the file ends first
+        }
+
+        var lines = view.TextViewLines;
+        var edge = view.TextSnapshot.GetLineFromLineNumber(edgeLine).Start;
+        if (lines == null || view.BufferGraph.MapUpToSnapshot(
+                edge, Microsoft.VisualStudio.Text.PointTrackingMode.Positive,
+                Microsoft.VisualStudio.Text.PositionAffinity.Successor, view.VisualSnapshot) == null)
+        {
+            return;   // hidden in a collapsed region
+        }
+
+        var edgeView = lines.GetTextViewLineContainingBufferPosition(edge);
+        if (edgeView != null && edgeView.VisibilityState == VisibilityState.FullyVisible)
+        {
+            return;   // padding already on screen
+        }
+
+        view.DisplayTextLineContainingBufferPosition(
+            edge, 0.0, step > 0 ? ViewRelativePosition.Bottom : ViewRelativePosition.Top);
     }
 }

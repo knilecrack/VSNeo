@@ -232,14 +232,18 @@ vim.api.nvim_create_autocmd('SourcePost', {
 --
 -- ViewportSynchronizer needs the effective window-local value to recognize
 -- follow-scrolls and reproduce the padding with Visual Studio's laid-out lines.
+-- The second value is vim.g.vsneo_edge_jump: with scrolloff 0, j/k off the
+-- window edge jumps half a screen instead of scrolling one line (opt-in).
 ------------------------------------------------------------------
 
 local last_scrolloff
 local function send_scrolloff()
   local value = math.max(0, vim.wo.scrolloff)
-  if value == last_scrolloff then return end
-  last_scrolloff = value
-  vim.rpcnotify(chan, 'vsneo_scrolloff', value)
+  local edge_jump = vim.g.vsneo_edge_jump and 1 or 0
+  local key = value .. ':' .. edge_jump
+  if key == last_scrolloff then return end
+  last_scrolloff = key
+  vim.rpcnotify(chan, 'vsneo_scrolloff', value, edge_jump)
 end
 
 send_scrolloff()

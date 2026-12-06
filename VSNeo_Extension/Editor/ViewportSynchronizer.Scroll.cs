@@ -170,9 +170,9 @@ internal sealed partial class ViewportSynchronizer
             return;
         }
 
-        // A one-line scroll that just follows the caret off the edge is
-        // turned into a half-screen jump, so holding j/k costs one scroll
-        // per half window instead of one per line.
+        // Opt-in (vim.g.vsneo_edge_jump): a one-line scroll that just follows
+        // the caret off the edge is turned into a half-screen jump, so
+        // holding j/k costs one scroll per half window instead of one per line.
         bool amplified = AmplifyEdgeScroll(view, lines, ref topLine);
 
         Infrastructure.Log.Key("scroll: nvim top " + reported

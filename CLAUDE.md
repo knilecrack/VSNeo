@@ -579,8 +579,11 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   mid-repeat - and refuses one that would put the cursor off screen.
   Vertical `scrolloff` is user configuration, not a forced zero. The companion
   pushes its effective window-local value; follow-scroll recognition uses that
-  offset and VS's laid-out lines check the padding. Nonzero padding disables
-  half-screen edge amplification. External toplines retain nvim's native
+  offset and VS's laid-out lines check the padding. Half-screen edge
+  amplification is opt-in (`vim.g.vsneo_edge_jump`, scrolloff 0 only); by
+  default `j` at the edge scrolls one line, as in Vim. The caret apply
+  scrolls the padding into view with the caret (`KeepScrollPadding`), so an
+  edge step is one layout and nvim's follow report finds it satisfied. External toplines retain nvim's native
   padding correction: temporarily zeroing and restoring the option does not
   work because restoring it immediately adjusts the window again.
   nvim does not service RPC between the keys of a sequence (`gg`, `dw`, `"a`),

@@ -156,6 +156,7 @@ For scrolls nvim asks for (`<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `zz`, `zt`,
 |---|---|---|
 | `vim.g.vsneo_scroll_animation_length` | `0.3` | Seconds. `0` = instant. |
 | `vim.g.vsneo_scroll_animation_far_lines` | `1` | Past one screen, only the last N lines animate, so `G` in a long file is not a slow ride. |
+| `vim.g.vsneo_edge_jump` | `false` | `true`: with `scrolloff` 0, `j`/`k` past the window edge jumps half a screen instead of scrolling one line. Read at startup and on `:source`. |
 
 ## Jump beacon
 

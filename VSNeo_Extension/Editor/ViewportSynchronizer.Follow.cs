@@ -103,7 +103,9 @@ internal sealed partial class ViewportSynchronizer
         SmoothScroller.For(view).Cancel();
         Volatile.Write(ref _captureStale, 1);
         Volatile.Write(ref _edgeJumpGuardUntil, unchecked(Environment.TickCount + EdgeJumpGuardMs));
-        double offset = padding == 0
+        // Centred only for the opt-in edge jump; otherwise the cursor line
+        // lands at the padded edge, one line per j/k as in Vim.
+        double offset = padding == 0 && session.State.EdgeJump
             ? Math.Max(0, (view.ViewportHeight - view.LineHeight) / 2)
             : step > 0
                 ? Math.Max(0, view.ViewportHeight - (required + 1) * view.LineHeight)
@@ -218,7 +220,9 @@ internal sealed partial class ViewportSynchronizer
 
     /// <summary>
     /// Turns nvim's one-line edge scroll into a half-screen jump and returns
-    /// whether it did. Recognising the case: the window moved by a line or
+    /// whether it did. Opt-in (vim.g.vsneo_edge_jump, scrolloff 0 only): it
+    /// was the default while per-line follow-scrolls still bounced, and
+    /// HandleFollowScroll fixed that at the root. Recognising the case: the window moved by a line or
     /// two (anything bigger is zz, &lt;C-d&gt; or a jump, applied exactly) and
     /// the cursor sits at the window edge in the scroll direction. The last
     /// condition is what excludes &lt;C-e&gt;/&lt;C-y&gt;, which scroll one line
@@ -245,7 +249,7 @@ internal sealed partial class ViewportSynchronizer
         }
 
         var session = VSNeo_ExtensionPackage.Session;
-        if (session == null || session.State.Scrolloff > 0)
+        if (session == null || session.State.Scrolloff > 0 || !session.State.EdgeJump)
         {
             return false;
         }

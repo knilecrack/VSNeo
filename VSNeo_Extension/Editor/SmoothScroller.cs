@@ -136,14 +136,6 @@ internal sealed class SmoothScroller
         return true;
     }
 
-    /// <summary>
-    /// Longest glide for a j/k step past the edge. A held key retargets the
-    /// spring every repeat, and the view trails the caret by about half the
-    /// length; at the user's 0.3 s that was several lines, the caret off
-    /// screen. ponytail: a constant, make it an option if anyone asks.
-    /// </summary>
-    private const int StepGlideMs = 100;
-
     private int _restRows;       // full rows on screen, measured while at rest
     private int _ensureLine = -1; // edit line an edge glide must leave on screen
     private bool _ensureBelow;
@@ -159,7 +151,10 @@ internal sealed class SmoothScroller
     public bool GlideToShow(int editLine, bool below)
     {
         var state = VSNeo_ExtensionPackage.Session?.State;
-        int ms = Math.Min(state?.ScrollAnimationMs ?? 0, StepGlideMs);
+        // Its own length (vsneo_scroll_edge_animation_length, 0.1 s): a held
+        // key retargets the spring every repeat and the view trails the
+        // caret by about half the length - at <C-d>'s 0.3 s, several lines.
+        int ms = state?.ScrollEdgeAnimationMs ?? 0;
         if (ms <= 0 || !SystemParameters.ClientAreaAnimation
             || Infrastructure.RenderTier.ReduceEffects(_view.VisualElement)
             || _view.IsClosed || _view.InLayout)

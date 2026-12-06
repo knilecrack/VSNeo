@@ -584,7 +584,8 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   default `j` at the edge scrolls one line, as in Vim. nvim's scroll report
   arrives before the caret update of the same push, so `HandleFollowScroll`
   takes the edge step, padding included, in one move; with smooth scrolling
-  on it glides (`SmoothScroller.GlideToShow`, at most 0.1 s), and a held key
+  on it glides (`SmoothScroller.GlideToShow`,
+  `vsneo_scroll_edge_animation_length`, 0.1 s), and a held key
   retargets the running glide. The caret apply (`KeepScrollPadding`) covers
   the steps nvim did not scroll for (CodeLens: the view holds fewer lines). External toplines retain nvim's native
   padding correction: temporarily zeroing and restoring the option does not

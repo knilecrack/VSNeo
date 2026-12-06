@@ -328,6 +328,9 @@ vim.api.nvim_create_autocmd('SourcePost', {
 --   vim.g.vsneo_scroll_animation_length       seconds, 0 = instant (0.3)
 --   vim.g.vsneo_scroll_animation_far_lines    past one screen, only this many
 --                                             lines at the end animate (1)
+--   vim.g.vsneo_scroll_edge_animation_length  j/k past the window edge: the
+--                                             glide per step, a held key
+--                                             retargets it; 0 = instant (0.1)
 -- Jump beacon (beacon.nvim): a fading bar at the cursor after a big jump
 -- and when a document gains focus:
 --   vim.g.vsneo_beacon                        on/off (true)
@@ -651,7 +654,8 @@ local function send_cursor_animation()
     math.max(1, math.floor(tonumber(opt('beacon_min_jump')) or 10)),
     math.max(1, math.floor(tonumber(opt('beacon_width')) or 40)),
     math.max(0, milli(opt('beacon_duration'), 0.4)),
-    reduce_effects())
+    reduce_effects(),
+    quiet and 0 or math.max(0, milli(opt('scroll_edge_animation_length'), 0.1)))
 end
 
 send_cursor_animation()

@@ -29,6 +29,14 @@ internal sealed partial class NvimStateHub
     public int ScrollAnimationMs { get; private set; } = 300;
     public int ScrollFarLines { get; private set; } = 1;
 
+    /// <summary>
+    /// vsneo_scroll_edge_animation_length: the glide of one j/k step past
+    /// the window edge (SmoothScroller.GlideToShow), 0 = instant. Short by
+    /// default: a held key retargets it every repeat, and the view trails
+    /// the caret by about half of it.
+    /// </summary>
+    public int ScrollEdgeAnimationMs { get; private set; } = 100;
+
     /// <summary>JumpBeacon: on/off, jump threshold in lines, width in columns, duration.</summary>
     public bool BeaconEnabled { get; private set; } = true;
     public int BeaconMinJump { get; private set; } = 10;
@@ -108,6 +116,11 @@ internal sealed partial class NvimStateHub
         if (args.Length >= 19)
         {
             ReduceEffects = Math.Max(-1, Math.Min(1, ToInt(args[18])));
+        }
+
+        if (args.Length >= 20)
+        {
+            ScrollEdgeAnimationMs = Math.Max(0, ToInt(args[19]));
         }
     }
 

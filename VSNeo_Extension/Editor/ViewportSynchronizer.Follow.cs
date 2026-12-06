@@ -89,19 +89,29 @@ internal sealed partial class ViewportSynchronizer
             return false;
         }
 
+        // Right after a remote edit (o, yyp, p on the bottom row) the drain
+        // ran just ahead of this report and the view has not laid out the
+        // new snapshot: asking the old lines about a new point throws. The
+        // plain path below applies nvim's topline without that lookup.
+        if (lines.FormattedSpan.Snapshot != snapshot)
+        {
+            return false;
+        }
+
         // Centred only for the opt-in edge jump; otherwise the cursor line
         // lands at the padded edge, one line per j/k as in Vim.
         bool centre = padding == 0 && session.State.EdgeJump;
         bool below = step > 0;
+        var scroller = SmoothScroller.For(view);
         bool gliding = SmoothScroller.IsAnimating(view);
-        int currentTop = lines.FirstVisibleLine.Start.GetContainingLine().LineNumber;
+        int currentTop = FirstFullyVisibleLine(lines);
         var cursorPoint = snapshot.GetLineFromLineNumber(cursor).Start;
-        int required = RequiredScrollPadding(view, cursor, padding, below);
 
         // Mid-glide the laid-out lines are a waypoint: the padding always
         // looks missing there, so only the glide's target is checked.
-        if (!gliding && HasScrollPadding(view, lines,
-                lines.GetTextViewLineContainingBufferPosition(cursorPoint), required, below))
+        if (!gliding && !centre && HasScrollPadding(view, lines,
+                lines.GetTextViewLineContainingBufferPosition(cursorPoint),
+                RequiredScrollPadding(view, cursor, padding, below), below))
         {
             Infrastructure.Log.Key("scroll: nvim top " + nvimTop + " follows cursor " + cursor
                 + ", padding satisfied - view stays at " + currentTop);
@@ -109,67 +119,109 @@ internal sealed partial class ViewportSynchronizer
             return true;
         }
 
-        // This report runs before the caret update of the same push, so the
-        // edge step is taken here: a glide (Neovide) that a held key keeps
-        // retargeting, velocity kept. Its landing reaches nvim through the
-        // layout capture, which skips the frames in between.
-        if (!centre)
-        {
-            int edgeLine = below
-                ? Math.Min(snapshot.LineCount - 1, cursor + required)
-                : Math.Max(0, cursor - required);
-            if (SmoothScroller.For(view).GlideToShow(edgeLine, below))
-            {
-                Volatile.Write(ref _captureStale, 1);
-                Infrastructure.Log.Key("scroll: nvim top " + nvimTop + " follows cursor " + cursor
-                    + " - gliding to show line " + edgeLine);
-                return true;
-            }
-        }
-
-        if (gliding)
-        {
-            return true;   // a glide that cannot be retargeted: let it land
-        }
-
-        Volatile.Write(ref _captureStale, 1);
         if (centre)
         {
-            // Only the half-screen jump leaves nvim's one-line reports
-            // stale behind it; a one-line move matches nvim's own window.
+            // The opt-in half-screen jump wins over a running glide. Only it
+            // leaves nvim's one-line reports stale behind it; a one-line move
+            // matches nvim's own window, so only it arms the guard.
+            scroller.Cancel();
+            Volatile.Write(ref _captureStale, 1);
             Volatile.Write(ref _edgeJumpGuardUntil, unchecked(Environment.TickCount + EdgeJumpGuardMs));
             view.DisplayTextLineContainingBufferPosition(cursorPoint,
                 Math.Max(0, (view.ViewportHeight - view.LineHeight) / 2), ViewRelativePosition.Top);
-        }
-        else
-        {
-            // Measured from the line's real edge: a CodeLens strip makes a
-            // member line taller than LineHeight.
-            view.DisplayTextLineContainingBufferPosition(cursorPoint, required * view.LineHeight,
-                below ? ViewRelativePosition.Bottom : ViewRelativePosition.Top);
+            SendToplineIfNew(view, FirstFullyVisibleLine(view.TextViewLines), nvimTop);
+            MarkLayoutSent(view);
+            return true;
         }
 
-        var after = view.TextViewLines;
-        int newTop = after != null && after.Count > 0
-            ? after.FirstVisibleLine.Start.GetContainingLine().LineNumber
-            : currentTop;
+        // This report runs before the caret update of the same push, so the
+        // edge step is taken here, in rows (SmoothScroller.EdgeStep): a glide
+        // that a held key keeps retargeting, or one instant move. A glide's
+        // landing reaches nvim through the layout capture.
+        var result = scroller.EdgeStep(cursor, session.State.Scrolloff, below);
+        if (result == SmoothScroller.EdgeStepResult.Glide)
+        {
+            // Recorded as nvim's, so the landing's capture sends a topline
+            // only if it differs from the one nvim already has.
+            _sentTop = nvimTop;
+            Volatile.Write(ref _captureStale, 1);
+            Infrastructure.Log.Key("scroll: nvim top " + nvimTop + " follows cursor " + cursor + " - gliding");
+            return true;
+        }
+
+        int newTop = FirstFullyVisibleLine(view.TextViewLines);
+        if (result == SmoothScroller.EdgeStepResult.Instant)
+        {
+            Volatile.Write(ref _captureStale, 1);
+        }
+
         Infrastructure.Log.Key("scroll: nvim top " + nvimTop + " follows cursor " + cursor
-            + " - padding restored, view top " + currentTop + " -> " + newTop);
+            + " - edge step " + result + ", view top " + currentTop + " -> " + newTop);
         SendToplineIfNew(view, newTop, nvimTop);
+        MarkLayoutSent(view);
         return true;
+    }
+
+    /// <summary>
+    /// A move to the bottom edge leaves the first line cut off, and the
+    /// layout capture reads that partial line as the topline: sent through
+    /// note_viewport, it put nvim's cursor one row outside its window, which
+    /// nvim clamps. nvim has already heard the real topline from
+    /// SendToplineIfNew (or had it), so this layout counts as sent.
+    /// </summary>
+    private void MarkLayoutSent(IWpfTextView view)
+    {
+        var lines = view.TextViewLines;
+        if (lines != null && lines.Count > 0)
+        {
+            _sentTop = lines.FirstVisibleLine.Start.GetContainingLine().LineNumber;
+        }
+    }
+
+    /// <summary>
+    /// The first line wholly on screen. After a scroll to the bottom edge the
+    /// first visible line is cut off, and sending that one gave nvim a topline
+    /// that would put its cursor off its window: refused, never echoed.
+    /// </summary>
+    private static int FirstFullyVisibleLine(ITextViewLineCollection? lines)
+    {
+        if (lines == null || lines.Count == 0)
+        {
+            return -1;
+        }
+
+        foreach (var line in lines)
+        {
+            if (line.VisibilityState == VisibilityState.FullyVisible)
+            {
+                return line.Start.GetContainingLine().LineNumber;
+            }
+        }
+
+        return lines.FirstVisibleLine.Start.GetContainingLine().LineNumber;
     }
 
     /// <summary>
     /// SendAmplifiedTopline, unless nvim already has that topline: set_topline
     /// then changes nothing, no WinScrolled echo comes back, and the recorded
     /// echo stayed behind to swallow a later genuine scroll to that line.
+    /// Either way the topline is recorded as sent, so the next capture does
+    /// not send it round through note_viewport instead.
     /// </summary>
     private void SendToplineIfNew(IWpfTextView view, int topLine, int nvimTop)
     {
-        if (topLine != nvimTop)
+        if (topLine < 0)
         {
-            SendAmplifiedTopline(view, topLine);
+            return;
         }
+
+        if (topLine == nvimTop)
+        {
+            _sentTop = nvimTop;
+            return;
+        }
+
+        SendAmplifiedTopline(view, topLine);
     }
 
     private int RequiredScrollPadding(IWpfTextView view, int cursor, int padding, bool below)

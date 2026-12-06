@@ -264,8 +264,10 @@ internal sealed partial class CursorSynchronizer
     /// </summary>
     public void BeginBufferSwitch()
     {
-        // A position queued from the previous view must not apply to this one.
+        // A position queued from the previous view must not apply to this one,
+        // nor the previous document's line measure this one's first step.
         Volatile.Write(ref _pending, -1);
+        _lastAppliedLine = -1;
         Volatile.Write(ref _ignoreNvimCursorUntil,
             unchecked(Environment.TickCount + SwitchSettleMs));
     }
@@ -311,6 +313,7 @@ internal sealed partial class CursorSynchronizer
     private void Detach()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        _lastAppliedLine = -1;
 
         if (_activeView == null)
         {

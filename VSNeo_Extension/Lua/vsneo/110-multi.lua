@@ -145,9 +145,9 @@ end
 -- which has one cursor.
 --
 -- The text typed at the other carets never passes through this insert
--- session, so '.' cannot replay it; marked like a visual-mode change, it
--- falls back to native '.' instead of repeating a fraction. Macros do not
--- record it either.
+-- session, so '.' cannot replay it, and refuses it with a message: native
+-- '.' would redo whatever change came before (startinsert records
+-- nothing). Macros do not record it either.
 -- A function of its own: the companion is one chunk, and Lua allows a
 -- function 200 active locals - a do block's count against the chunk's.
 -- Everything below is reached through _G.vsneo or autocmds.
@@ -156,7 +156,7 @@ end
 
   local function begin_multi_carets(primary, flat)
     carets_from_vsneo = true
-    dr.visual = true
+    dr.multi_caret = true   -- '.' refuses it (090-dot.lua)
     if #flat > 0 then vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat) end
     vim.cmd('startinsert')
   end
@@ -258,6 +258,12 @@ end
     local function corner(pos)
       local line = vim.fn.getline(pos[2])
       local byte = math.max(0, pos[3] - 1)
+      if byte >= #line then
+        -- An empty line, or past the end with virtualedit=block: no character
+        -- to measure, one virtual column (plus the getpos offset).
+        local col = vim.fn.strdisplaywidth(line) + 1 + (pos[4] or 0)
+        return col, col
+      end
       local before = vim.fn.strdisplaywidth(line:sub(1, byte))
       local _, w = cell(line, byte, before)
       return before + 1, before + w
@@ -288,6 +294,25 @@ end
       end
     end
 
+    if key == 'c' and #flat > 0 then
+      -- Native block c yanks what it deletes; the deletion here is Visual
+      -- Studio's (pad -1), so the yank is done first, still in the block.
+      -- Into "1 with the numbered registers shifted, as a multi-line delete
+      -- does - an explicit "1y leaves "0 alone and points the unnamed
+      -- register at "1 - or into the register given ("ac). TextYankPost is
+      -- held off: no yank flash for a change.
+      local reg = vim.v.register
+      if reg == '"' or reg == '' then
+        for i = 9, 2, -1 do
+          vim.fn.setreg(tostring(i), vim.fn.getreg(tostring(i - 1), 1, true), vim.fn.getregtype(tostring(i - 1)))
+        end
+        reg = '1'
+      end
+      local ei = vim.o.eventignore
+      vim.o.eventignore = 'TextYankPost'
+      pcall(vim.cmd, 'normal! "' .. reg .. 'y')
+      vim.o.eventignore = ei
+    end
     vim.cmd('normal! \27')
     if #flat == 0 then
       vim.api.nvim_echo({ { 'block: no line reaches into the block', 'WarningMsg' } }, true, {})
@@ -324,9 +349,6 @@ end
   -- a multi-caret session at their positions. nvim's cursors are set aside
   -- for the session (vsneo_mcursor_keep tracks them through the typing) and
   -- come back at <Esc>, one column left as the cursor goes.
-  -- ponytail: written against the docs, no nightly at hand. Unverified: that
-  -- the insert-entering command (cw) has cascaded by the time the scheduled
-  -- *:i check runs, and that clearing the namespace mid-insert is clean.
   local mc_keep_ns = vim.api.nvim_create_namespace('vsneo_mcursor_keep')
   local mc_restore_buf = nil
 
@@ -392,7 +414,10 @@ end
       end
     end
     if #flat >= 8 then   -- else only the primary is left: plain insert
-      dr.visual = true   -- '.' cannot repeat typing it never saw (begin_multi_carets)
+      -- '.' cannot repeat typing it never saw (begin_multi_carets). This runs
+      -- scheduled, after 090-dot.lua built the session's candidate: mark that
+      -- one, not dr.multi_caret, which the next insert would pick up.
+      if dr.candidate ~= nil then dr.candidate.multi_caret = true end
       vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat)
     end
     send_mcursors()
@@ -412,7 +437,15 @@ end
     local ns = mc_ns()
     if ns and vim.api.nvim_buf_is_valid(buf) then
       for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, mc_keep_ns, 0, -1, {})) do
-        pcall(vim.api.nvim_buf_set_extmark, buf, ns, m[2], math.max(m[3] - 1, 0), {})
+        -- One character left, as <Esc> moves: the start byte of the
+        -- character before the mark, never the middle of a multibyte one.
+        local col = m[3]
+        if col > 0 then
+          local line = vim.api.nvim_buf_get_lines(buf, m[2], m[2] + 1, false)[1] or ''
+          col = col - 1
+          col = col + vim.str_utf_start(line, col + 1)
+        end
+        pcall(vim.api.nvim_buf_set_extmark, buf, ns, m[2], col, {})
       end
       vim.api.nvim_buf_clear_namespace(buf, mc_keep_ns, 0, -1)
     end
@@ -443,4 +476,4 @@ end)()
 
 -- The extension checks this after nvim_exec_lua: bump it together with
 -- Nvim/NvimProtocol.cs when the rpcnotify/rpcrequest contract changes.
-return 4
+return 5

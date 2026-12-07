@@ -746,8 +746,19 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   key paths): a hard-mode `imap <right> <esc><right>` left insert on the very
   key that collapses the selections to their ends, dropping every caret.
   Blockwise visual is never taken for a gesture: its ragged-`$` draw uses
-  the broker itself. `.` falls back to
-  native for such a session (`dr.visual`), and a macro does not record it.
+  the broker itself (it sets a view property, `RaggedBlockKey`, and a
+  selection change under it - or inside the mirror's drain or `u`, counted
+  by `CursorSynchronizer.TextDrivenDepth` - is never read as a gesture).
+  `.` refuses such a session (`dr.multi_caret`, recorded as rejected):
+  native `.` would redo the change *before* it, since `startinsert` records
+  nothing. A macro does not record it. Block `c` yanks the block first
+  (`"1y` with the numbered registers shifted, or `"xy`), as native `c` does.
+  The request is tagged with the hub's `ModeSequence` it belongs to and
+  dropped once later; a live session ends when the sequence moves (Esc and
+  `o` in one burst both read Insert). While nvim has cursors or a request is
+  armed and no carets are placed yet, typed text is held in the key path
+  (`TryHoldTyping`) and typed at every caret once they are, instead of being
+  routed through nvim, which has set its cursors aside by then.
 - nvim's own multiple cursors (`:h multicursor`, Neovim nightly, extmarks
   in the `nvim.multicursor` namespace) ride the same session
   (`110-multi.lua`, `Editor/Cursor/MCursorAdornment.cs`). Normal-mode

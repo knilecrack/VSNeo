@@ -344,6 +344,22 @@ internal sealed partial class BufferMirror
     /// </summary>
     private void DrainRemoteEdits()
     {
+        ThreadHelper.ThrowIfNotOnUIThread();
+
+        // Selections moved by these edits are not a user's gesture.
+        CursorSynchronizer.TextDrivenDepth++;
+        try
+        {
+            DrainRemoteEditsCore();
+        }
+        finally
+        {
+            CursorSynchronizer.TextDrivenDepth--;
+        }
+    }
+
+    private void DrainRemoteEditsCore()
+    {
         using var perf = Perf.Time("BufferMirror.DrainRemoteEdits");
         // Runs on the UI thread via the dispatcher hop in OnRemoteLines; the
         // analyzer cannot see through BeginInvoke, so the contract is asserted.

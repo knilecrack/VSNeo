@@ -303,5 +303,17 @@ req('nvim_win_set_cursor', 0, { 2, 0 })
 keys('.')
 eq(lines()[2], 'XYZwo three', '. repeats a change whose motion was <Right>')
 
+-- A multi-caret session is refused, not handed to native '.': startinsert
+-- records nothing, so native redo replayed the change before it (a dd
+-- deleted another line).
+scene({ 'a', 'foo', 'b', 'foo', 'c' }, 1, 0)
+keys('dd')
+lua("vim.fn.setreg('/', 'foo')")
+keys('<Cmd>lua vsneo.multi_caret()<CR>')
+span(0, 0, 0, 3, 'bar'); span(2, 0, 2, 3, 'bar')
+keys('<Esc>')
+keys('.')
+eq(all(), 'bar|b|bar|c', '. after a multi-caret session changes nothing')
+
 vim.fn.jobstop(chan)
 print('dot_capture_tests: ALL OK')

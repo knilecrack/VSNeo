@@ -110,5 +110,26 @@ eq(cursors(), '', "nvim's cursors set aside for multi_caret's session too")
 keys('<Esc>')
 eq(cursors(), '0:0', 'and back at <Esc>')
 
+-- a multibyte last character: the cursors come back on its first byte
+scene({ 'x', 'x', 'x' })
+keys('QjQj')
+keys('i')
+vs_type('caf\195\169', { { 0, 0 }, { 1, 0 }, { 2, 0 } })
+lua('vsneo.set_cursor(...)', 3, 5)
+keys('<Esc>')
+eq(cursors(), '0:3,1:3', 'restored on the start of the multibyte character')
+
+-- the session is refused by '.', and the next ordinary change is not
+scene({ 'foo bar', 'foo bar', 'foo bar', 'one two', 'one two' })
+keys('QjQj')
+keys('cw'); vs_type('XY', { { 0, 0 }, { 1, 0 }, { 2, 0 } }); lua('vsneo.set_cursor(...)', 3, 2); keys('<Esc>')
+keys('<C-l>')
+req('nvim_win_set_cursor', 0, { 4, 0 })
+keys('ciw'); lua([[local r, c = unpack(vim.api.nvim_win_get_cursor(0))
+  vsneo.apply_spans(0, { { r - 1, c, r - 1, c, { 'uno' } } }); vsneo.set_cursor(r, c + 3)]]); keys('<Esc>')
+req('nvim_win_set_cursor', 0, { 5, 0 })
+keys('.')
+eq(all(), 'XY bar|XY bar|XY bar|uno two|uno two', 'ciw after a cursor session repeats with its text')
+
 vim.fn.jobstop(chan)
 print('mcursor_cascade_tests: ok')

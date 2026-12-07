@@ -4587,6 +4587,13 @@ local dr = {
                       -- or {rejected=why, buf, tick} when its text was not captured
   replay_entry = nil, -- {row0, col0} captured during a replay's insert flap
   replaying = false,  -- fed keys and their events must not be tracked
+  -- nvim 0.13+: CmdAtom names each change's keys (operator, motion, count),
+  -- so the key log below (pending, op_start) stands down. The inserted text
+  -- still comes from the bracket: an atom's text misses the mirror's writes.
+  -- vim.g.vsneo_cmdatom = false keeps the key log on 0.13 as well.
+  atoms = vim.fn.exists('##CmdAtom') == 1 and vim.g.vsneo_cmdatom ~= false,
+  awaiting = {},      -- 0.13: changes waiting for their CmdAtom, oldest first
+  multi_caret = false, -- the insert about to start is a multi-caret session
 }
 
 -- Multi-edit state, filled in by the section further down. Forward
@@ -4600,7 +4607,7 @@ local function dr_is_visual(mode)
 end
 
 vim.on_key(function(key)
-  if dr.replaying then return end
+  if dr.replaying or dr.atoms then return end
   local mode = vim.api.nvim_get_mode().mode
   if mode:sub(1, 1) == 'n' or dr_is_visual(mode) then
     dr.pending[#dr.pending + 1] = key
@@ -4758,13 +4765,28 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       return
     end
 
+    -- i_CTRL-O runs one normal-mode command and comes back, and CTRL-R =
+    -- (the macro rewrite's <C-r><C-o>=) visits the command line: the same
+    -- session, not a leave and a new entry. As two, the text after the
+    -- excursion was a change of its own with no keys to replay, and on 0.13
+    -- one session atom had two changes waiting for it.
+    local function excursion(m) return m:sub(1, 3) == 'niI' or m == 'c' end
+    if (old == 'i' and excursion(new)) or (new == 'i' and excursion(old)) then
+      return
+    end
+
     if new == 'i' then
       if dr.entry ~= nil then ins_end(dr.entry) end  -- a session whose leave never came
       dr.entry = ins_begin()
-      dr.candidate = { keys = dr_change_keys(), visual = dr.visual or dr_is_visual(old) }
+      -- keys false: the CmdAtom that ends this session will name them.
+      local keys = false
+      if not dr.atoms then keys = dr_change_keys() end
+      dr.candidate = { keys = keys, visual = dr.visual or dr_is_visual(old),
+        multi_caret = dr.multi_caret }
       dr.pending = {}
       dr.op_start = nil
       dr.visual = false
+      dr.multi_caret = false
       return
     end
 
@@ -4778,13 +4800,21 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       local text, why = ins_end(entry)
       local multi = dr_multi
       dr_multi = nil  -- one-shot, replayed or not
-      if candidate.visual or candidate.keys == nil then
-        dr.change = { visual = true }
-        return
-      end
       local ok, tick = pcall(vim.api.nvim_buf_get_changedtick, entry.buf)
       if not ok then
         dr.change = nil
+        return
+      end
+      if candidate.multi_caret then
+        -- Typed at several Visual Studio carets, of which this session saw
+        -- one. Not a visual change either: native '.' would redo whatever
+        -- came before it (startinsert records nothing), deleting a line
+        -- after an earlier dd. Refused instead.
+        dr.change = { rejected = 'a multi-caret insert', buf = entry.buf, tick = tick }
+        return
+      end
+      if candidate.visual or candidate.keys == nil then
+        dr.change = { visual = true }
         return
       end
       if text == nil then
@@ -4796,15 +4826,28 @@ vim.api.nvim_create_autocmd('ModeChanged', {
         vim.api.nvim_echo({ { 'dot-repeat: change not captured (' .. why .. ')', 'WarningMsg' } }, true, {})
         return
       end
-      local change = { buf = entry.buf, tick = tick, keys = candidate.keys, text = text }
+      local change = { buf = entry.buf, tick = tick, keys = candidate.keys or nil, text = text,
+        awaiting = candidate.keys == false }
       dr.change = change
+      if change.awaiting then
+        table.insert(dr.awaiting, change)
+        -- A backstop: sessions whose atom never comes are refused below,
+        -- but a queue must not grow without bound if that ever misses.
+        if #dr.awaiting > 16 then
+          local stale = table.remove(dr.awaiting, 1)
+          stale.awaiting, stale.rejected = nil, 'its keys were never reported'
+        end
+      end
       if multi ~= nil and multi.buf == change.buf then
         -- The fan-out feeds keys, which an autocmd must not do mid-leave.
-        vim.schedule(function()
-          if dr.replaying or dr.change ~= change then return end
-          dr_finish_multi(change, multi, { entry.row, entry.col })
-          change.tick = vim.api.nvim_buf_get_changedtick(change.buf)
-        end)
+        local function finish()
+          vim.schedule(function()
+            if dr.replaying or dr.change ~= change or change.keys == nil then return end
+            dr_finish_multi(change, multi, { entry.row, entry.col })
+            change.tick = vim.api.nvim_buf_get_changedtick(change.buf)
+          end)
+        end
+        if change.awaiting then change.on_keys = finish else finish() end
       end
       return
     end
@@ -4827,6 +4870,96 @@ vim.api.nvim_create_autocmd('ModeChanged', {
     end
   end,
 })
+
+-- nvim 0.13+: the keys of a change, from the CmdAtom of its insert session.
+-- Atoms are deferred until typeahead drains, so several changes can be
+-- waiting (a macro's, a fast burst); they queue in dr.awaiting and pair with
+-- the session atoms in order. A macro or mapping arrives as one composite
+-- atom whose subatoms are the sessions, so the tree is flattened first.
+-- A session atom is type "insert", or "operator" with c (cgn); dw is an
+-- operator atom too, and owns no session.
+--
+-- The keys are rebuilt from the atom's fields, never taken whole: `keys`
+-- runs to the session's end and holds keys nvim saw inside insert (letters
+-- routed behind a remote edit, a claimed imap), which a replay would type
+-- a second time. count..operator..cmd is exactly what entered insert, with
+-- the register split off and counts merged (2c3w is 6cw).
+--
+-- Sessions with no atom of their own - :normal Afoo, a script's feedkeys -
+-- show as an Ex command or mapping that changed the buffer but holds no
+-- session atom; the oldest waiting change is theirs, and is refused rather
+-- than paired with the next session's keys. VSNeo's own '.' is such a
+-- mapping too, but its replay is never queued, so its atom is skipped.
+local function dr_settle(change, atom)
+  change.awaiting = nil
+  if atom == nil or atom.cmd == nil then
+    change.rejected = 'its keys were never reported'
+    return
+  end
+  local head = (atom.count and tostring(atom.count) or '') .. (atom.operator or '')
+    .. (atom.motionforce or '')
+  local keys = vim.keycode(head .. atom.cmd .. (atom.cmdarg or ''))
+  if atom.cmdarg ~= nil and atom.keys ~= nil then
+    -- Some commands carry their operand in cmd already (ct) is cmd "t)").
+    local typed = atom.keys
+    if atom.reg ~= nil and typed:sub(1, 1) == '"' then typed = typed:sub(3) end
+    if not vim.startswith(typed, keys) then keys = vim.keycode(head .. atom.cmd) end
+  end
+  change.keys = keys
+  if change.on_keys then change.on_keys() end
+end
+
+if dr.atoms then
+  -- Once nvim has settled and its queued events have run, a change still
+  -- waiting never gets an atom: its session was not user input (:normal, a
+  -- script's feedkeys). Refused then, so it cannot take the next session's
+  -- atom and shift every pairing after it by one. SafeState itself comes
+  -- before the deferred atoms, so the sweep is scheduled from it, and only
+  -- covers changes that were already waiting at SafeState.
+  vim.api.nvim_create_autocmd('SafeState', {
+    group = group,
+    callback = function()
+      if #dr.awaiting == 0 then return end
+      local seen = {}
+      for _, change in ipairs(dr.awaiting) do seen[change] = true end
+      vim.schedule(function()
+        for i = #dr.awaiting, 1, -1 do
+          local change = dr.awaiting[i]
+          if seen[change] then dr_settle(table.remove(dr.awaiting, i), nil) end
+        end
+      end)
+    end,
+  })
+
+  vim.api.nvim_create_autocmd('CmdAtom', {
+    group = group,
+    callback = function(ev)
+      if dr.replaying or #dr.awaiting == 0 then return end
+      local d = ev.data or {}
+      if d.lhs == '.' then return end
+      local sessions = {}
+      local function walk(atom, kind)
+        if kind == 'insert' or (kind == 'operator' and atom.operator == 'c') then
+          sessions[#sessions + 1] = atom
+        elseif atom.atoms then
+          for _, sub in ipairs(atom.atoms) do walk(sub, sub.type) end
+        end
+      end
+      walk(d, ev.match)
+      if #sessions == 0 then
+        if d.changed and (ev.match == 'excmd' or ev.match == 'mapping') then
+          dr_settle(table.remove(dr.awaiting, 1), nil)
+        end
+        return
+      end
+      for _, atom in ipairs(sessions) do
+        local change = table.remove(dr.awaiting, 1)
+        if change == nil then break end
+        dr_settle(change, atom)
+      end
+    end,
+  })
+end
 
 -- One replay pass: feed the change keys (nvim's own semantics find the
 -- target and do the deletion), then write the recorded text at the
@@ -4869,6 +5002,18 @@ vim.keymap.set('n', '.', function()
   local here = vim.api.nvim_get_current_buf()
   local current = change ~= nil and here == change.buf
       and vim.api.nvim_buf_get_changedtick(here) == change.tick
+
+  if current and change.awaiting then
+    -- 0.13: the change left insert but its CmdAtom, a deferred event, has
+    -- not run yet - <Esc> and '.' arrived in one burst, or a mapping or
+    -- macro holds both. Running the event loop delivers it; typeahead is
+    -- not consumed by the wait.
+    vim.wait(50, function() return not change.awaiting end, 1)
+  end
+  if current and change.awaiting then
+    vim.api.nvim_echo({ { 'dot-repeat: the last change is still being recorded', 'WarningMsg' } }, true, {})
+    return
+  end
 
   if current and change.rejected then
     -- The last change went through insert and its text was not captured.
@@ -5196,9 +5341,9 @@ end
 -- which has one cursor.
 --
 -- The text typed at the other carets never passes through this insert
--- session, so '.' cannot replay it; marked like a visual-mode change, it
--- falls back to native '.' instead of repeating a fraction. Macros do not
--- record it either.
+-- session, so '.' cannot replay it, and refuses it with a message: native
+-- '.' would redo whatever change came before (startinsert records
+-- nothing). Macros do not record it either.
 -- A function of its own: the companion is one chunk, and Lua allows a
 -- function 200 active locals - a do block's count against the chunk's.
 -- Everything below is reached through _G.vsneo or autocmds.
@@ -5207,7 +5352,7 @@ end
 
   local function begin_multi_carets(primary, flat)
     carets_from_vsneo = true
-    dr.visual = true
+    dr.multi_caret = true   -- '.' refuses it (090-dot.lua)
     if #flat > 0 then vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat) end
     vim.cmd('startinsert')
   end
@@ -5309,6 +5454,12 @@ end
     local function corner(pos)
       local line = vim.fn.getline(pos[2])
       local byte = math.max(0, pos[3] - 1)
+      if byte >= #line then
+        -- An empty line, or past the end with virtualedit=block: no character
+        -- to measure, one virtual column (plus the getpos offset).
+        local col = vim.fn.strdisplaywidth(line) + 1 + (pos[4] or 0)
+        return col, col
+      end
       local before = vim.fn.strdisplaywidth(line:sub(1, byte))
       local _, w = cell(line, byte, before)
       return before + 1, before + w
@@ -5339,6 +5490,25 @@ end
       end
     end
 
+    if key == 'c' and #flat > 0 then
+      -- Native block c yanks what it deletes; the deletion here is Visual
+      -- Studio's (pad -1), so the yank is done first, still in the block.
+      -- Into "1 with the numbered registers shifted, as a multi-line delete
+      -- does - an explicit "1y leaves "0 alone and points the unnamed
+      -- register at "1 - or into the register given ("ac). TextYankPost is
+      -- held off: no yank flash for a change.
+      local reg = vim.v.register
+      if reg == '"' or reg == '' then
+        for i = 9, 2, -1 do
+          vim.fn.setreg(tostring(i), vim.fn.getreg(tostring(i - 1), 1, true), vim.fn.getregtype(tostring(i - 1)))
+        end
+        reg = '1'
+      end
+      local ei = vim.o.eventignore
+      vim.o.eventignore = 'TextYankPost'
+      pcall(vim.cmd, 'normal! "' .. reg .. 'y')
+      vim.o.eventignore = ei
+    end
     vim.cmd('normal! \27')
     if #flat == 0 then
       vim.api.nvim_echo({ { 'block: no line reaches into the block', 'WarningMsg' } }, true, {})
@@ -5375,9 +5545,6 @@ end
   -- a multi-caret session at their positions. nvim's cursors are set aside
   -- for the session (vsneo_mcursor_keep tracks them through the typing) and
   -- come back at <Esc>, one column left as the cursor goes.
-  -- ponytail: written against the docs, no nightly at hand. Unverified: that
-  -- the insert-entering command (cw) has cascaded by the time the scheduled
-  -- *:i check runs, and that clearing the namespace mid-insert is clean.
   local mc_keep_ns = vim.api.nvim_create_namespace('vsneo_mcursor_keep')
   local mc_restore_buf = nil
 
@@ -5443,7 +5610,10 @@ end
       end
     end
     if #flat >= 8 then   -- else only the primary is left: plain insert
-      dr.visual = true   -- '.' cannot repeat typing it never saw (begin_multi_carets)
+      -- '.' cannot repeat typing it never saw (begin_multi_carets). This runs
+      -- scheduled, after 090-dot.lua built the session's candidate: mark that
+      -- one, not dr.multi_caret, which the next insert would pick up.
+      if dr.candidate ~= nil then dr.candidate.multi_caret = true end
       vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat)
     end
     send_mcursors()
@@ -5463,7 +5633,15 @@ end
     local ns = mc_ns()
     if ns and vim.api.nvim_buf_is_valid(buf) then
       for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, mc_keep_ns, 0, -1, {})) do
-        pcall(vim.api.nvim_buf_set_extmark, buf, ns, m[2], math.max(m[3] - 1, 0), {})
+        -- One character left, as <Esc> moves: the start byte of the
+        -- character before the mark, never the middle of a multibyte one.
+        local col = m[3]
+        if col > 0 then
+          local line = vim.api.nvim_buf_get_lines(buf, m[2], m[2] + 1, false)[1] or ''
+          col = col - 1
+          col = col + vim.str_utf_start(line, col + 1)
+        end
+        pcall(vim.api.nvim_buf_set_extmark, buf, ns, m[2], col, {})
       end
       vim.api.nvim_buf_clear_namespace(buf, mc_keep_ns, 0, -1)
     end
@@ -5494,4 +5672,4 @@ end)()
 
 -- The extension checks this after nvim_exec_lua: bump it together with
 -- Nvim/NvimProtocol.cs when the rpcnotify/rpcrequest contract changes.
-return 4
+return 5

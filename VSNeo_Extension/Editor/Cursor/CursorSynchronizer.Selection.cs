@@ -254,6 +254,7 @@ internal sealed partial class CursorSynchronizer
         }
 
         view.Selection.Mode = TextSelectionMode.Stream;
+        view.Properties[RaggedBlockKey] = true;
         broker.SetSelectionRange(selections, primary ?? selections[selections.Count - 1]);
         return true;
     }
@@ -270,6 +271,7 @@ internal sealed partial class CursorSynchronizer
     {
         try
         {
+            view.Properties.RemoveProperty(RaggedBlockKey);
             if (!view.Selection.IsEmpty)
             {
                 view.Selection.Clear();
@@ -432,7 +434,10 @@ internal sealed partial class CursorSynchronizer
             // A pending operator is cancelled the same way: the click used
             // to move the operator's end, and the next motion then ran over
             // a range nobody typed (c, click, k).
-            if (mode == VimMode.Visual || mode == VimMode.OperatorPending)
+            // Not while a caret session is starting: a Ctrl+Alt+click in
+            // visual asked nvim out of visual and into insert (vs_carets), and
+            // an Escape behind that would leave the new insert again.
+            if ((mode == VimMode.Visual || mode == VimMode.OperatorPending) && !MultiCaretSessionActive)
             {
                 session.Input("<Esc>");
             }

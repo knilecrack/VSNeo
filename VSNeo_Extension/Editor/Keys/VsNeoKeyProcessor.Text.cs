@@ -83,6 +83,12 @@ internal sealed partial class VsNeoKeyProcessor
             // Replace mode (R, gR) always goes through nvim: Visual Studio's
             // overwrite has none of Vim's rules (<BS> restoring the original,
             // gR replacing screen cells), and nobody needs completion there.
+            if (mode == VimMode.Insert && _cursorSync.TryHoldTyping(_view, args.Text))
+            {
+                args.Handled = true;
+                return;
+            }
+
             var mirror = BufferMirror.TryGetForBuffer(_view.TextBuffer);
             if (InsertKeyDecision.ShouldRouteTypedText(
                 mode, replace: mode == VimMode.Replace,
@@ -189,6 +195,11 @@ internal sealed partial class VsNeoKeyProcessor
 
         if (charColumn == 0)
         {
+            if ((_view as Microsoft.VisualStudio.Text.Editor.ITextView2)?.MultiSelectionBroker?.HasMultipleSelections == true)
+            {
+                return;   // joining lines under several carets: not a thing to guess at
+            }
+
             // i_CTRL-W at the start of a line eats the line break itself
             // ('backspace' includes "start"). Nothing to ask nvim about.
             if (line.LineNumber == 0)
@@ -271,9 +282,33 @@ internal sealed partial class VsNeoKeyProcessor
                     return;
                 }
 
+                int width = charColumn - targetChar;
+                var broker = (_view as Microsoft.VisualStudio.Text.Editor.ITextView2)?.MultiSelectionBroker;
+                if (broker != null && broker.HasMultipleSelections)
+                {
+                    // A multi-caret session types the same text at every
+                    // caret, so the word nvim measured at the primary is as
+                    // wide at the others: the same width goes at each, never
+                    // past its own line's start.
+                    using var edit = _view.TextBuffer.CreateEdit();
+                    foreach (var selection in broker.AllSelections)
+                    {
+                        var at = selection.InsertionPoint.Position;
+                        var atLine = at.GetContainingLine();
+                        int n = Math.Min(width, at.Position - atLine.Start.Position);
+                        if (n > 0)
+                        {
+                            edit.Delete(at.Position - n, n);
+                        }
+                    }
+
+                    edit.Apply();
+                    return;
+                }
+
                 _view.TextBuffer.Delete(new Span(
                     nowLine.Start.Position + targetChar,
-                    charColumn - targetChar));
+                    width));
             }));
 #pragma warning restore VSTHRD001
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
@@ -341,13 +376,22 @@ internal sealed partial class VsNeoKeyProcessor
                         return false;
                     }
 
-                    if (undo)
+                    // Undo can restore several carets; that is not a gesture.
+                    CursorSynchronizer.TextDrivenDepth++;
+                    try
                     {
-                        history.Undo(1);
+                        if (undo)
+                        {
+                            history.Undo(1);
+                        }
+                        else
+                        {
+                            history.Redo(1);
+                        }
                     }
-                    else
+                    finally
                     {
-                        history.Redo(1);
+                        CursorSynchronizer.TextDrivenDepth--;
                     }
 
                     return true;

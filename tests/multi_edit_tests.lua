@@ -3,6 +3,10 @@
 -- other stored match when it is captured. Same <F14> harness trick as
 -- dot_repeat_tests: API text insertion stands in for typing in VS.
 
+-- feedkeys from a script runs keys without the input loop, so no CmdAtom
+-- fires here: these cases test the key log. dot_capture_tests drives a
+-- child over nvim_input, as production does, and covers CmdAtom on 0.13.
+vim.g.vsneo_cmdatom = false
 local t = dofile('tests/helper.lua')
 local h = t.setup({ lines = { 'placeholder' } })
 

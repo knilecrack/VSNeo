@@ -31,6 +31,13 @@ internal sealed partial class CursorSynchronizer
     private int[]? _multiCaretPending;   // {row, startByte, endByte, pad} per caret
     private int _multiCaretPrimary;
     private int _multiCaretDeadline;     // TickCount; a request whose insert never came is dropped
+    private int _multiCaretValidThrough; // the hub's ModeSequence the request belongs to, at most
+    private int _multiCaretLiveSequence; // the ModeSequence of the insert a live session runs in
+
+    // Typed text held while carets nvim is about to ask for are not placed yet
+    // (see TryHoldTyping). UI thread only.
+    private string _heldText = string.Empty;
+    private System.Windows.Threading.DispatcherTimer? _heldFlush;
 
     // Visual Studio made the carets and nvim was asked into insert: they are
     // held until it arrives, or until the deadline if it never does.
@@ -44,6 +51,17 @@ internal sealed partial class CursorSynchronizer
     private int _caretCommandUntil;      // ...until this TickCount
 
     private const int MultiCaretArmMs = 1000;
+    private const int HeldTypingMs = 250;
+
+    /// <summary>
+    /// UI thread. Raised around edits Visual Studio's selections move under
+    /// without the user touching them - the mirror's drain of nvim's edits,
+    /// u and &lt;C-r&gt; - so a selection change inside reads as no gesture.
+    /// </summary>
+    internal static int TextDrivenDepth;
+
+    /// <summary>View property: the per-line selections of a ragged $ block are drawn.</summary>
+    internal static readonly object RaggedBlockKey = new object();
 
     /// <summary>
     /// UI thread, the key paths. A field read: the user's insert mappings
@@ -66,12 +84,13 @@ internal sealed partial class CursorSynchronizer
     }
 
     /// <summary>UI thread. Carets from vsneo_multi_carets, placed now or on the entry into insert.</summary>
-    internal void ArmMultiCarets(int primary, int[] flat)
+    internal void ArmMultiCarets(int primary, int[] flat, int validThrough)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
 
         _multiCaretPending = flat;
         _multiCaretPrimary = primary;
+        _multiCaretValidThrough = validThrough;
         _multiCaretDeadline = unchecked(Environment.TickCount + MultiCaretArmMs);
 
         var view = _activeView;
@@ -91,9 +110,23 @@ internal sealed partial class CursorSynchronizer
         ThreadHelper.ThrowIfNotOnUIThread();
 
         int now = Environment.TickCount;
-        if (_multiCaretPending != null && unchecked(now - _multiCaretDeadline) > 0)
+        int sequence = VSNeo_ExtensionPackage.Session?.State.ModeSequence ?? 0;
+        if (_multiCaretPending != null
+            && (unchecked(now - _multiCaretDeadline) > 0 || sequence > _multiCaretValidThrough))
         {
+            // Its insert never came, or came and went before this pass: the
+            // next insert is someone else's.
             _multiCaretPending = null;
+        }
+
+        // A live session ends with its own insert. The mode cache alone can
+        // miss that: Esc and the next o reach the hub before this pass runs,
+        // and both passes read Insert. The sequence moved, so the carets go.
+        if (_multiCaretLive && sequence != _multiCaretLiveSequence)
+        {
+            _multiCaretLive = false;
+            _caretWord = null;
+            (view as ITextView2)?.MultiSelectionBroker?.ClearSecondarySelections();
         }
 
         if (_multiCaretStarting && unchecked(now - _multiCaretStartDeadline) > 0)
@@ -119,6 +152,7 @@ internal sealed partial class CursorSynchronizer
         {
             _multiCaretStarting = false;
             _multiCaretLive = true;
+            _multiCaretLiveSequence = sequence;
             // The one caret application insert entry is owed would collapse
             // the carets onto nvim's cursor.
             Interlocked.Exchange(ref _applyOnceInInsert, 0);
@@ -141,7 +175,8 @@ internal sealed partial class CursorSynchronizer
     {
         ThreadHelper.ThrowIfNotOnUIThread();
 
-        if (_applying || _placingMultiCarets || _multiCaretLive || _multiCaretStarting)
+        if (_applying || _placingMultiCarets || _multiCaretLive || _multiCaretStarting
+            || TextDrivenDepth > 0)
         {
             return;
         }
@@ -149,6 +184,14 @@ internal sealed partial class CursorSynchronizer
         var view = _activeView;
         var broker = (view as ITextView2)?.MultiSelectionBroker;
         if (view == null || view.IsClosed || broker == null || !VSNeoSettings.Enabled)
+        {
+            return;
+        }
+
+        // The ragged $ block's per-line selections are ours, and an edit
+        // landing under them (<C-v>jj$d draining while the cache already
+        // reads Normal) shifts them: not a user's carets.
+        if (view.Properties.ContainsProperty(RaggedBlockKey))
         {
             return;
         }
@@ -371,6 +414,11 @@ internal sealed partial class CursorSynchronizer
             // vsneo.lua's multi-caret section), in one edit. The session's
             // insert has begun, so InsertUndoGroup counts it as part of the
             // insert: one u undoes the block insert, as in Vim.
+            // Opened here as well (a no-op when the mirror's own ModeChanged
+            // got there first): a mirror subscribed after this synchronizer
+            // would begin the group after the edit, and u would leave the
+            // block deleted.
+            BufferMirror.TryGetForBuffer(view.TextBuffer)?.BeginInsertUndoGroup();
             var after = ApplyMultiCaretEdits(view, before, carets);
 
             var selections = new List<Selection>(carets.Count);
@@ -395,10 +443,12 @@ internal sealed partial class CursorSynchronizer
             broker.SetSelectionRange(selections, primary);
             view.Caret.EnsureVisible();
             _multiCaretLive = true;
+            _multiCaretLiveSequence = VSNeo_ExtensionPackage.Session?.State.ModeSequence ?? 0;
 
             // nvim's cursor follows the primary caret, as it follows the
             // caret in any insert session.
             PushCaret(primary.InsertionPoint.Position, force: true);
+            FlushHeldTyping(view);
         }
         catch (Exception ex)
         {
@@ -407,6 +457,102 @@ internal sealed partial class CursorSynchronizer
         finally
         {
             _placingMultiCarets = false;
+        }
+    }
+
+    /// <summary>
+    /// UI thread, the key path: typed text that must wait for the carets nvim
+    /// is about to ask for. nvim's own cursors cascade the entering command
+    /// (cw) as remote edits, and while those are unapplied typed text would
+    /// be routed through nvim - which has set its cursors aside by then, so
+    /// the letters landed at one line only. Typed into Visual Studio instead,
+    /// they would land in the pre-deletion buffer. Held here (a string
+    /// append, no I/O) and typed at every caret once they are placed, or at
+    /// the one caret if no request comes.
+    /// </summary>
+    internal bool TryHoldTyping(IWpfTextView view, string text)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+
+        if (_multiCaretLive || _multiCaretStarting || !ReferenceEquals(view, _activeView))
+        {
+            return false;
+        }
+
+        if (_multiCaretPending == null && !MCursorAdornment.HasCursors(view))
+        {
+            return false;
+        }
+
+        _heldText += text;
+        if (_heldFlush == null)
+        {
+            _heldFlush = new System.Windows.Threading.DispatcherTimer(
+                TimeSpan.FromMilliseconds(HeldTypingMs), UiPriority.KeyResponse,
+                (_, _) => FlushHeldTyping(_activeView), view.VisualElement.Dispatcher);
+        }
+
+        _heldFlush.Stop();
+        _heldFlush.Start();
+        return true;
+    }
+
+    /// <summary>UI thread. The held typing, at every selection (one when no carets came).</summary>
+    private void FlushHeldTyping(IWpfTextView? view)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+
+        _heldFlush?.Stop();
+        string text = _heldText;
+        _heldText = string.Empty;
+        if (text.Length == 0 || view == null || view.IsClosed)
+        {
+            return;
+        }
+
+        try
+        {
+            var broker = (view as ITextView2)?.MultiSelectionBroker;
+            var selections = broker != null
+                ? new List<Selection>(broker.AllSelections)
+                : new List<Selection> { new Selection(view.Caret.Position.BufferPosition) };
+            var before = view.TextSnapshot;
+            ITextSnapshot after;
+            using (var edit = view.TextBuffer.CreateEdit())
+            {
+                foreach (var selection in selections)
+                {
+                    var span = selection.Extent.SnapshotSpan.TranslateTo(before, SpanTrackingMode.EdgeInclusive);
+                    edit.Replace(span, text);
+                }
+
+                after = edit.Apply();
+            }
+
+            if (broker != null && selections.Count > 1)
+            {
+                var moved = new List<Selection>(selections.Count);
+                Selection? primary = null;
+                foreach (var selection in selections)
+                {
+                    var point = selection.Extent.SnapshotSpan.End.TranslateTo(after, PointTrackingMode.Positive);
+                    var caret = new Selection(point);
+                    moved.Add(caret);
+                    if (selection.Equals(broker.PrimarySelection))
+                    {
+                        primary = caret;
+                    }
+                }
+
+                _placingMultiCarets = true;
+                try
+                { broker.SetSelectionRange(moved, primary ?? moved[0]); }
+                finally { _placingMultiCarets = false; }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write("held typing failed", ex);
         }
     }
 

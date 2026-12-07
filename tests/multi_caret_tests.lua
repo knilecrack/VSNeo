@@ -100,4 +100,17 @@ local before = vim.api.nvim_buf_get_lines(0, 0, -1, false)
 t.eq(block({ 'abcdef' }, '0vlc'), nil, 'charwise c stays native')
 t.eq(vim.api.nvim_buf_get_lines(0, 0, -1, false)[1], 'cdef', 'charwise c deleted natively')
 
+-- a block reaching an empty line: no character to measure there
+t.eq(block({ 'abc', 'abc', '' }, '0<C-v>jjI'), '0:0,0,0,0,1,0,0,0', 'I: a block ending on an empty line')
+t.eq(block({ '', 'abc', 'abc' }, '0<C-v>jjA'), '0:0,0,0,1,1,1,1,0,2,1,1,0', 'A: a block starting on an empty line')
+
+-- block c yanks what it deletes, as native c does: into "1, unnamed too
+vim.fn.setreg('0', 'kept', 'v')
+block({ 'abcd', 'abcd' }, '0l<C-v>jlc')
+t.eq(table.concat(vim.fn.getreg('1', 1, true), '|'), 'bc|bc', 'block c yanks into "1')
+t.eq(table.concat(vim.fn.getreg('"', 1, true), '|'), 'bc|bc', 'and the unnamed register points at it')
+t.eq(vim.fn.getreg('0'), 'kept', '"0 is left alone, as a delete leaves it')
+block({ 'abcd', 'abcd' }, '0l<C-v>jl"ac')
+t.eq(table.concat(vim.fn.getreg('a', 1, true), '|'), 'bc|bc', '"ac yanks into a')
+
 print('multi_caret_tests: ok')

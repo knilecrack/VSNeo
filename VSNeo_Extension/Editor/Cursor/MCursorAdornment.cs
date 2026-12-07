@@ -74,6 +74,11 @@ internal sealed class MCursorAdornment
         target?.Set(flat);
     }
 
+    /// <summary>UI thread. Whether nvim has extra cursors drawn in this view.</summary>
+    internal static bool HasCursors(IWpfTextView view) =>
+        view.Properties.TryGetProperty(typeof(MCursorAdornment), out MCursorAdornment adornment)
+        && adornment._points.Length > 0;
+
     private void Set(int[] flat)
     {
         var snapshot = _view.TextSnapshot;

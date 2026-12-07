@@ -148,7 +148,10 @@ end
 -- session, so '.' cannot replay it; marked like a visual-mode change, it
 -- falls back to native '.' instead of repeating a fraction. Macros do not
 -- record it either.
+local carets_from_vsneo = false   -- this insert is ours: nvim's cursors stay out of it
+
 local function begin_multi_carets(primary, flat)
+  carets_from_vsneo = true
   dr.visual = true
   if #flat > 0 then vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat) end
   vim.cmd('startinsert')
@@ -305,6 +308,133 @@ if vim.g.vsneo_block_carets ~= false then
     end
   end
 end
+
+-- nvim's own multiple cursors (:h multicursor, Neovim nightly): extmarks in
+-- the nvim.multicursor namespace, made with Q, zq, v_Q, ]C... Normal-mode
+-- commands cascade to them inside nvim and come back through on_lines like
+-- any other edit. Two things nvim cannot do here: show them (hl-MCursor is
+-- drawn into a grid Visual Studio never draws), and repeat insert typing,
+-- which reaches nvim as the mirror's API writes, never as keys - and those
+-- do not cascade. So the cursors are pushed for drawing (vsneo_mcursors
+-- [path, flat {row, byte col}]), and an insert entered with cursors becomes
+-- a multi-caret session at their positions. nvim's cursors are set aside
+-- for the session (vsneo_mcursor_keep tracks them through the typing) and
+-- come back at <Esc>, one column left as the cursor goes.
+-- ponytail: written against the docs, no nightly at hand. Unverified: that
+-- the insert-entering command (cw) has cascaded by the time the scheduled
+-- *:i check runs, and that clearing the namespace mid-insert is clean.
+local mc_keep_ns = vim.api.nvim_create_namespace('vsneo_mcursor_keep')
+local mc_restore_buf = nil
+
+local function mc_ns() return vim.api.nvim_get_namespaces()['nvim.multicursor'] end
+
+local function mc_cascading()
+  local ok, v = pcall(function() return vim.v.cascading end)
+  return ok and (v == 1 or v == true)
+end
+
+local sent_mcursors = nil
+local function send_mcursors()
+  local ns = mc_ns()
+  if not ns then return end
+  local buf = vim.api.nvim_get_current_buf()
+  local path = vim.api.nvim_buf_get_name(buf)
+  if path == '' then return end
+  local flat = {}
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})) do
+    flat[#flat + 1] = m[2]
+    flat[#flat + 1] = m[3]
+  end
+  local signature = path .. '|' .. table.concat(flat, ',')
+  if signature == sent_mcursors then return end
+  sent_mcursors = signature
+  vim.rpcnotify(chan, 'vsneo_mcursors', path, flat)
+end
+_G.vsneo.send_mcursors = send_mcursors   -- tests
+
+local function mc_begin_insert()
+  if mc_cascading() or vim.api.nvim_get_mode().mode ~= 'i' then return end
+  local ns = mc_ns()
+  if not ns then return end
+  local buf = vim.api.nvim_get_current_buf()
+  local marks = vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})
+  if #marks == 0 then return end
+
+  -- Set aside for every insert, whoever made it: left in place, nvim
+  -- mirrors the mirror's writes at the primary onto them too, so a session
+  -- of Visual Studio carets (typing at each already) would land twice.
+  vim.api.nvim_buf_clear_namespace(buf, mc_keep_ns, 0, -1)
+  for _, m in ipairs(marks) do
+    vim.api.nvim_buf_set_extmark(buf, mc_keep_ns, m[2], m[3], { right_gravity = true })
+  end
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  mc_restore_buf = buf
+  if carets_from_vsneo then return send_mcursors() end   -- that session places its own carets
+
+  local cur = vim.api.nvim_win_get_cursor(0)
+  local pos = { { cur[1] - 1, cur[2], true } }
+  for _, m in ipairs(marks) do pos[#pos + 1] = { m[2], m[3], false } end
+
+  table.sort(pos, function(a, b) return a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]) end)
+  local flat, primary, last = {}, 0, nil
+  for _, p in ipairs(pos) do
+    local key = p[1] .. ':' .. p[2]
+    if key ~= last then
+      last = key
+      if p[3] then primary = #flat / 4 end
+      vim.list_extend(flat, { p[1], p[2], p[2], 0 })
+    elseif p[3] then
+      primary = #flat / 4 - 1   -- a cursor on the primary's spot: the primary
+    end
+  end
+  if #flat >= 8 then   -- else only the primary is left: plain insert
+    dr.visual = true   -- '.' cannot repeat typing it never saw (begin_multi_carets)
+    vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat)
+  end
+  send_mcursors()
+end
+_G.vsneo.mc_begin_insert = mc_begin_insert   -- tests
+
+vim.api.nvim_create_autocmd('ModeChanged', {
+  group = group,
+  pattern = '*:i',
+  -- Scheduled: the cascade of the insert-entering command runs first.
+  callback = function() vim.schedule(mc_begin_insert) end,
+})
+
+-- Restored a tick after InsertLeave: nvim's <Esc> moves its cursors one
+-- column left after the autocmd, and would move these as well.
+local function mc_restore(buf)
+  local ns = mc_ns()
+  if ns and vim.api.nvim_buf_is_valid(buf) then
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, mc_keep_ns, 0, -1, {})) do
+      pcall(vim.api.nvim_buf_set_extmark, buf, ns, m[2], math.max(m[3] - 1, 0), {})
+    end
+    vim.api.nvim_buf_clear_namespace(buf, mc_keep_ns, 0, -1)
+  end
+  send_mcursors()
+end
+
+vim.api.nvim_create_autocmd('InsertLeave', {
+  group = group,
+  callback = function()
+    carets_from_vsneo = false
+    local buf = mc_restore_buf
+    if buf == nil then return end
+    mc_restore_buf = nil
+    vim.schedule(function() mc_restore(buf) end)
+  end,
+})
+
+local mcursors_on_key_ns = vim.api.nvim_create_namespace('vsneo_mcursors')
+vim.on_key(function()
+  schedule_search_scan('mcursors', 40, send_mcursors)
+end, mcursors_on_key_ns)
+
+vim.api.nvim_create_autocmd({ 'BufEnter', 'TextChanged' }, {
+  group = group,
+  callback = function() schedule_search_scan('mcursors', 40, send_mcursors) end,
+})
 
 -- The extension checks this after nvim_exec_lua: bump it together with
 -- Nvim/NvimProtocol.cs when the rpcnotify/rpcrequest contract changes.

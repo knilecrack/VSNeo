@@ -705,6 +705,26 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   Blockwise visual is never taken for a gesture: its ragged-`$` draw uses
   the broker itself. `.` falls back to
   native for such a session (`dr.visual`), and a macro does not record it.
+- nvim's own multiple cursors (`:h multicursor`, Neovim nightly, extmarks
+  in the `nvim.multicursor` namespace) ride the same session
+  (`110-multi.lua`, `Editor/Cursor/MCursorAdornment.cs`). Normal-mode
+  commands cascade inside nvim and come back as remote edits, one
+  `on_lines` event per cursor. The cursors are pushed as `vsneo_mcursors`
+  [path, flat {row, byte col}] and drawn as blocks; an insert entered with
+  cursors (checked scheduled after `*:i`: `cw`'s cascaded deletions run
+  just after the `no:i` ModeChanged and are done by then, and are on the
+  wire ahead of the request) sends their positions as `vsneo_multi_carets`.
+  nvim's cursors are set aside in `vsneo_mcursor_keep` (right-gravity, so
+  they track the typing) for *every* insert, the companion's own sessions
+  included: nvim mirrors the mirror's write at the primary onto live
+  cursors, so Visual Studio carets that already typed everywhere would land
+  twice. They come back a tick after `InsertLeave` (nvim's `<Esc>` moves
+  cursors left after the autocmd), one column left. Verified over RPC
+  against a 0.13 nightly (`tests/mcursor_cascade_tests.lua`, which skips on
+  older nvim); not yet in Visual Studio. Open: a cascade's per-cursor events
+  share one VS undo step only if one drain takes them all.
+  0.13 also removed `BufModifiedSet` (`OptionSet` `modified` replaces it);
+  the companion uses it only where it exists.
 - `$` in blockwise visual runs to the end of every line. The companion reads
   that state off `curswant == v:maxcol` and flags it in `vsneo_state`;
   `CursorSynchronizer.ApplyRaggedBlock` then draws one selection per line

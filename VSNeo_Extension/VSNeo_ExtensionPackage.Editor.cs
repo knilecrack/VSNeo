@@ -60,6 +60,25 @@ public sealed partial class VSNeo_ExtensionPackage
     /// priority the mode change's own caret pass runs at, so the two keep
     /// their order.
     /// </summary>
+    private void OnMCursorsChanged(string path, int[] flat)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null)
+        {
+            return;
+        }
+
+#pragma warning disable VSTHRD001
+        _ = dispatcher.BeginInvoke(UiPriority.Decoration, new Action(() =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            try
+            { Editor.MCursorAdornment.Update(path, flat); }
+            catch (Exception ex) { Log.Write("multicursor draw failed", ex); }
+        }));
+#pragma warning restore VSTHRD001
+    }
+
     private void OnMultiCaretsRequested(int primary, int[] flat)
     {
         var dispatcher = System.Windows.Application.Current?.Dispatcher;

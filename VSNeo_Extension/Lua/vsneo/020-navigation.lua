@@ -591,11 +591,14 @@ _G.vsneo = {
   -- It owns the file, so nvim's 'modified' - %m, plugins - follows it.
   -- Setting the option from here fires no BufModifiedSet, so it is fired
   -- by hand when the flag really moves: %m and plugins refresh on it.
+  -- 0.13 removed the event; there the option set fires OptionSet itself.
   set_modified = function(buf, modified)
     if buf == 0 then buf = vim.api.nvim_get_current_buf() end
     if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].modified == modified then return end
     vim.bo[buf].modified = modified
-    vim.api.nvim_exec_autocmds('BufModifiedSet', { buffer = buf, modeline = false })
+    if vim.fn.exists('##BufModifiedSet') == 1 then
+      vim.api.nvim_exec_autocmds('BufModifiedSet', { buffer = buf, modeline = false })
+    end
   end,
 
   -- Register contents for the peek popup (PeekPopup.cs), as

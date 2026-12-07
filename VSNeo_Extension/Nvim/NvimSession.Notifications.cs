@@ -126,6 +126,28 @@ internal sealed partial class NvimSession
                 }
 
                 break;
+            case "vsneo_mcursors":
+                // [path, flat {row, byte col}]: nvim's own multiple cursors
+                // (:h multicursor), 0-based; empty when there are none.
+                if (args != null && args.Length > 1 && args[0] is string mcPath && args[1] is object[] mcFlat)
+                {
+                    try
+                    {
+                        var flat = new int[mcFlat.Length];
+                        for (int i = 0; i < flat.Length; i++)
+                        {
+                            flat[i] = Convert.ToInt32(mcFlat[i]);
+                        }
+
+                        MCursorsChanged?.Invoke(mcPath, flat);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("malformed vsneo_mcursors", ex);
+                    }
+                }
+
+                break;
             case "vsneo_focus":
                 if (args != null && args.Length > 0)
                 {

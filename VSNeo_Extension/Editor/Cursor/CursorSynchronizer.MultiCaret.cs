@@ -174,6 +174,7 @@ internal sealed partial class CursorSynchronizer
     private void OnMultiSelectionChanged(object sender, EventArgs e)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        using var perf = Perf.Time("CursorSynchronizer.OnMultiSelectionChanged");
 
         if (_applying || _placingMultiCarets || _multiCaretLive || _multiCaretStarting
             || TextDrivenDepth > 0)
@@ -244,6 +245,7 @@ internal sealed partial class CursorSynchronizer
     internal bool TryCaretCommand(bool all)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        using var perf = Perf.Time("CursorSynchronizer.TryCaretCommand");
 
         var view = _activeView;
         var broker = (view as ITextView2)?.MultiSelectionBroker;

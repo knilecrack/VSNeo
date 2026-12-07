@@ -148,294 +148,299 @@ end
 -- session, so '.' cannot replay it; marked like a visual-mode change, it
 -- falls back to native '.' instead of repeating a fraction. Macros do not
 -- record it either.
-local carets_from_vsneo = false   -- this insert is ours: nvim's cursors stay out of it
+-- A function of its own: the companion is one chunk, and Lua allows a
+-- function 200 active locals - a do block's count against the chunk's.
+-- Everything below is reached through _G.vsneo or autocmds.
+(function()
+  local carets_from_vsneo = false   -- this insert is ours: nvim's cursors stay out of it
 
-local function begin_multi_carets(primary, flat)
-  carets_from_vsneo = true
-  dr.visual = true
-  if #flat > 0 then vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat) end
-  vim.cmd('startinsert')
-end
+  local function begin_multi_carets(primary, flat)
+    carets_from_vsneo = true
+    dr.visual = true
+    if #flat > 0 then vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat) end
+    vim.cmd('startinsert')
+  end
 
--- vsneo.multi_caret(where): a Visual Studio caret on every match of @/.
--- nvim only finds the matches; the extension places the selections.
--- where: nil selects each match (typing replaces it), 'start' / 'end' put an
--- empty caret before / after it.
-function _G.vsneo.multi_caret(where)
-  local function warn(text)
-    vim.api.nvim_echo({ { 'multi-caret: ' .. text, 'WarningMsg' } }, true, {})
-  end
-  if vim.api.nvim_get_mode().mode ~= 'n' then return warn('normal mode only') end
-  local pat = vim.fn.getreg('/')
-  if pat == '' then return warn('no search pattern - search with / or * first') end
-  -- matchbufline sees the whole line (foo\zsbar keeps its context) and gives
-  -- each match's width, which searchpos cannot for a zero-width one. It
-  -- follows 'ignorecase' but not 'smartcase'; escapes (\S, \U) are not
-  -- uppercase letters to smartcase either.
-  if vim.o.ignorecase and vim.o.smartcase and pat:gsub('\\.', ''):find('%u') then
-    pat = '\\C' .. pat
-  end
-  local ok, found = pcall(vim.fn.matchbufline, vim.api.nvim_get_current_buf(), pat, 1, '$')
-  if not ok then return warn('invalid search pattern ' .. pat) end
-  if #found == 0 then return warn('no matches') end
-  -- ponytail: past 64 carets every keystroke is a whole-buffer resend
-  -- (BufferMirror.MaxSpansPerEdit). Fine for a rename, slow in a huge file;
-  -- lower this cap if it ever bites.
-  local count = math.min(#found, 1000)
-  local cur = vim.api.nvim_win_get_cursor(0)
-  local flat, primary = {}, nil
-  for i = 1, count do
-    local m = found[i]
-    local s, e = m.byteidx, m.byteidx + #m.text
-    if where == 'start' then e = s elseif where == 'end' then s = e end
-    flat[#flat + 1] = m.lnum - 1
-    flat[#flat + 1] = s
-    flat[#flat + 1] = e
-    flat[#flat + 1] = 0
-    -- The primary caret (the one nvim's cursor follows): the match under the
-    -- cursor, else the next one.
-    if primary == nil and (m.lnum > cur[1] or (m.lnum == cur[1] and m.byteidx + #m.text > cur[2])) then
-      primary = i - 1
+  -- vsneo.multi_caret(where): a Visual Studio caret on every match of @/.
+  -- nvim only finds the matches; the extension places the selections.
+  -- where: nil selects each match (typing replaces it), 'start' / 'end' put an
+  -- empty caret before / after it.
+  function _G.vsneo.multi_caret(where)
+    local function warn(text)
+      vim.api.nvim_echo({ { 'multi-caret: ' .. text, 'WarningMsg' } }, true, {})
     end
-  end
-  begin_multi_carets(primary or 0, flat)
-  vim.api.nvim_echo({ { ('multi-caret: %d matches'):format(count) } }, true, {})
-end
-
--- vsneo.vs_carets(): Visual Studio already has the carets - Ctrl+Alt+click,
--- Shift+Alt+. / ; , Shift+Alt+arrows - made in normal or visual mode, where
--- typed keys are nvim's commands and the next cursor report would collapse
--- them. The extension calls this to turn them into a session: out of
--- visual, into insert, nothing to place.
-function _G.vsneo.vs_carets()
-  if vim.fn.mode():match('^[vVsS\22\19]') then vim.cmd('normal! \27') end
-  if vim.api.nvim_get_mode().mode ~= 'n' then return end
-  begin_multi_carets(0, {})
-end
-
--- One character of a line at a byte offset (0-based): its length in bytes
--- and its display width, a tab's measured from the column it starts at.
-local function cell(line, byte, vcol)
-  local n = vim.str_utf_end(line, byte + 1) + 1
-  local ch = line:sub(byte + 1, byte + n)
-  return n, math.max(1, vim.fn.strdisplaywidth(ch, vcol))
-end
-
--- A line's part of a block spanning display columns [left, right], 1-based
--- and inclusive: the first byte of the first character reaching into it and
--- the byte after the last one starting in it (nil when the line ends before
--- the block), and the line's whole display width.
-local function block_span(line, left, right)
-  local byte, vcol, first, after = 0, 0, nil, nil
-  while byte < #line do
-    local n, w = cell(line, byte, vcol)
-    if vcol + 1 > right then break end
-    if first == nil and vcol + w >= left then first = byte end
-    if first ~= nil then after = byte + n end
-    byte, vcol = byte + n, vcol + w
-  end
-  return first, after, vim.fn.strdisplaywidth(line)
-end
-
--- vsneo.block_carets(key): blockwise visual I, A or c with a Visual Studio
--- caret on every line of the block, so the typing shows on all of them as
--- it happens and IntelliSense works - nvim's own block insert copies the
--- text to the other lines only at <Esc>, and the text typed here never
--- reaches nvim as keys at all. Vim's rules for the lines: I skips lines that
--- end before the block; A appends after the block, padding short lines with
--- spaces, or at every line's end after $; c deletes the block and inserts
--- in its place, skipping short lines.
-function _G.vsneo.block_carets(key)
-  local v, c = vim.fn.getpos('v'), vim.fn.getcurpos()
-  local to_eol = c[5] == vim.v.maxcol
-  local first_line, last_line = math.min(v[2], c[2]), math.max(v[2], c[2])
-  -- The block's columns, from its two corners: each corner character's
-  -- first and last display column.
-  local function corner(pos)
-    local line = vim.fn.getline(pos[2])
-    local byte = math.max(0, pos[3] - 1)
-    local before = vim.fn.strdisplaywidth(line:sub(1, byte))
-    local _, w = cell(line, byte, before)
-    return before + 1, before + w
-  end
-  local vl, vr = corner(v)
-  local cl, cr = corner(c)
-  local left, right = math.min(vl, cl), math.max(vr, cr)
-
-  local flat = {}
-  for lnum = first_line, last_line do
-    local line = vim.fn.getline(lnum)
-    local first, after, width = block_span(line, left, right)
-    local row = lnum - 1
-    if key == 'A' then
-      if to_eol then
-        vim.list_extend(flat, { row, #line, #line, 0 })
-      elseif width >= right and after ~= nil then
-        vim.list_extend(flat, { row, after, after, 0 })
-      else
-        vim.list_extend(flat, { row, #line, #line, right - width })
-      end
-    elseif first ~= nil then
-      if key == 'I' then
-        vim.list_extend(flat, { row, first, first, 0 })
-      else -- c
-        vim.list_extend(flat, { row, first, to_eol and #line or after, -1 })
+    if vim.api.nvim_get_mode().mode ~= 'n' then return warn('normal mode only') end
+    local pat = vim.fn.getreg('/')
+    if pat == '' then return warn('no search pattern - search with / or * first') end
+    -- matchbufline sees the whole line (foo\zsbar keeps its context) and gives
+    -- each match's width, which searchpos cannot for a zero-width one. It
+    -- follows 'ignorecase' but not 'smartcase'; escapes (\S, \U) are not
+    -- uppercase letters to smartcase either.
+    if vim.o.ignorecase and vim.o.smartcase and pat:gsub('\\.', ''):find('%u') then
+      pat = '\\C' .. pat
+    end
+    local ok, found = pcall(vim.fn.matchbufline, vim.api.nvim_get_current_buf(), pat, 1, '$')
+    if not ok then return warn('invalid search pattern ' .. pat) end
+    if #found == 0 then return warn('no matches') end
+    -- ponytail: past 64 carets every keystroke is a whole-buffer resend
+    -- (BufferMirror.MaxSpansPerEdit). Fine for a rename, slow in a huge file;
+    -- lower this cap if it ever bites.
+    local count = math.min(#found, 1000)
+    local cur = vim.api.nvim_win_get_cursor(0)
+    local flat, primary = {}, nil
+    for i = 1, count do
+      local m = found[i]
+      local s, e = m.byteidx, m.byteidx + #m.text
+      if where == 'start' then e = s elseif where == 'end' then s = e end
+      flat[#flat + 1] = m.lnum - 1
+      flat[#flat + 1] = s
+      flat[#flat + 1] = e
+      flat[#flat + 1] = 0
+      -- The primary caret (the one nvim's cursor follows): the match under the
+      -- cursor, else the next one.
+      if primary == nil and (m.lnum > cur[1] or (m.lnum == cur[1] and m.byteidx + #m.text > cur[2])) then
+        primary = i - 1
       end
     end
+    begin_multi_carets(primary or 0, flat)
+    vim.api.nvim_echo({ { ('multi-caret: %d matches'):format(count) } }, true, {})
   end
 
-  vim.cmd('normal! \27')
-  if #flat == 0 then
-    vim.api.nvim_echo({ { 'block: no line reaches into the block', 'WarningMsg' } }, true, {})
-    return
+  -- vsneo.vs_carets(): Visual Studio already has the carets - Ctrl+Alt+click,
+  -- Shift+Alt+. / ; , Shift+Alt+arrows - made in normal or visual mode, where
+  -- typed keys are nvim's commands and the next cursor report would collapse
+  -- them. The extension calls this to turn them into a session: out of
+  -- visual, into insert, nothing to place.
+  function _G.vsneo.vs_carets()
+    if vim.fn.mode():match('^[vVsS\22\19]') then vim.cmd('normal! \27') end
+    if vim.api.nvim_get_mode().mode ~= 'n' then return end
+    begin_multi_carets(0, {})
   end
-  -- Vim leaves the cursor at the block's top left; the first caret is the
-  -- primary, the one nvim's cursor follows.
-  vim.api.nvim_win_set_cursor(0, { flat[1] + 1, flat[2] })
-  begin_multi_carets(0, flat)
-end
 
--- I, A and c in blockwise visual become block_carets; in charwise and
--- linewise visual they stay Vim's own. A mapping the rc made on any of
--- them wins, and vim.g.vsneo_block_carets = false keeps nvim's block insert.
-if vim.g.vsneo_block_carets ~= false then
-  for _, key in ipairs({ 'I', 'A', 'c' }) do
-    if vim.fn.maparg(key, 'x') == '' then
-      vim.keymap.set('x', key, function()
-        if vim.fn.mode() ~= '\22' then return key end
-        return '<Cmd>lua vsneo.block_carets("' .. key .. '")<CR>'
-      end, { expr = true, desc = 'VSNeo: block ' .. key .. ' with a caret per line' })
+  -- One character of a line at a byte offset (0-based): its length in bytes
+  -- and its display width, a tab's measured from the column it starts at.
+  local function cell(line, byte, vcol)
+    local n = vim.str_utf_end(line, byte + 1) + 1
+    local ch = line:sub(byte + 1, byte + n)
+    return n, math.max(1, vim.fn.strdisplaywidth(ch, vcol))
+  end
+
+  -- A line's part of a block spanning display columns [left, right], 1-based
+  -- and inclusive: the first byte of the first character reaching into it and
+  -- the byte after the last one starting in it (nil when the line ends before
+  -- the block), and the line's whole display width.
+  local function block_span(line, left, right)
+    local byte, vcol, first, after = 0, 0, nil, nil
+    while byte < #line do
+      local n, w = cell(line, byte, vcol)
+      if vcol + 1 > right then break end
+      if first == nil and vcol + w >= left then first = byte end
+      if first ~= nil then after = byte + n end
+      byte, vcol = byte + n, vcol + w
+    end
+    return first, after, vim.fn.strdisplaywidth(line)
+  end
+
+  -- vsneo.block_carets(key): blockwise visual I, A or c with a Visual Studio
+  -- caret on every line of the block, so the typing shows on all of them as
+  -- it happens and IntelliSense works - nvim's own block insert copies the
+  -- text to the other lines only at <Esc>, and the text typed here never
+  -- reaches nvim as keys at all. Vim's rules for the lines: I skips lines that
+  -- end before the block; A appends after the block, padding short lines with
+  -- spaces, or at every line's end after $; c deletes the block and inserts
+  -- in its place, skipping short lines.
+  function _G.vsneo.block_carets(key)
+    local v, c = vim.fn.getpos('v'), vim.fn.getcurpos()
+    local to_eol = c[5] == vim.v.maxcol
+    local first_line, last_line = math.min(v[2], c[2]), math.max(v[2], c[2])
+    -- The block's columns, from its two corners: each corner character's
+    -- first and last display column.
+    local function corner(pos)
+      local line = vim.fn.getline(pos[2])
+      local byte = math.max(0, pos[3] - 1)
+      local before = vim.fn.strdisplaywidth(line:sub(1, byte))
+      local _, w = cell(line, byte, before)
+      return before + 1, before + w
+    end
+    local vl, vr = corner(v)
+    local cl, cr = corner(c)
+    local left, right = math.min(vl, cl), math.max(vr, cr)
+
+    local flat = {}
+    for lnum = first_line, last_line do
+      local line = vim.fn.getline(lnum)
+      local first, after, width = block_span(line, left, right)
+      local row = lnum - 1
+      if key == 'A' then
+        if to_eol then
+          vim.list_extend(flat, { row, #line, #line, 0 })
+        elseif width >= right and after ~= nil then
+          vim.list_extend(flat, { row, after, after, 0 })
+        else
+          vim.list_extend(flat, { row, #line, #line, right - width })
+        end
+      elseif first ~= nil then
+        if key == 'I' then
+          vim.list_extend(flat, { row, first, first, 0 })
+        else -- c
+          vim.list_extend(flat, { row, first, to_eol and #line or after, -1 })
+        end
+      end
+    end
+
+    vim.cmd('normal! \27')
+    if #flat == 0 then
+      vim.api.nvim_echo({ { 'block: no line reaches into the block', 'WarningMsg' } }, true, {})
+      return
+    end
+    -- Vim leaves the cursor at the block's top left; the first caret is the
+    -- primary, the one nvim's cursor follows.
+    vim.api.nvim_win_set_cursor(0, { flat[1] + 1, flat[2] })
+    begin_multi_carets(0, flat)
+  end
+
+  -- I, A and c in blockwise visual become block_carets; in charwise and
+  -- linewise visual they stay Vim's own. A mapping the rc made on any of
+  -- them wins, and vim.g.vsneo_block_carets = false keeps nvim's block insert.
+  if vim.g.vsneo_block_carets ~= false then
+    for _, key in ipairs({ 'I', 'A', 'c' }) do
+      if vim.fn.maparg(key, 'x') == '' then
+        vim.keymap.set('x', key, function()
+          if vim.fn.mode() ~= '\22' then return key end
+          return '<Cmd>lua vsneo.block_carets("' .. key .. '")<CR>'
+        end, { expr = true, desc = 'VSNeo: block ' .. key .. ' with a caret per line' })
+      end
     end
   end
-end
 
--- nvim's own multiple cursors (:h multicursor, Neovim nightly): extmarks in
--- the nvim.multicursor namespace, made with Q, zq, v_Q, ]C... Normal-mode
--- commands cascade to them inside nvim and come back through on_lines like
--- any other edit. Two things nvim cannot do here: show them (hl-MCursor is
--- drawn into a grid Visual Studio never draws), and repeat insert typing,
--- which reaches nvim as the mirror's API writes, never as keys - and those
--- do not cascade. So the cursors are pushed for drawing (vsneo_mcursors
--- [path, flat {row, byte col}]), and an insert entered with cursors becomes
--- a multi-caret session at their positions. nvim's cursors are set aside
--- for the session (vsneo_mcursor_keep tracks them through the typing) and
--- come back at <Esc>, one column left as the cursor goes.
--- ponytail: written against the docs, no nightly at hand. Unverified: that
--- the insert-entering command (cw) has cascaded by the time the scheduled
--- *:i check runs, and that clearing the namespace mid-insert is clean.
-local mc_keep_ns = vim.api.nvim_create_namespace('vsneo_mcursor_keep')
-local mc_restore_buf = nil
+  -- nvim's own multiple cursors (:h multicursor, Neovim nightly): extmarks in
+  -- the nvim.multicursor namespace, made with Q, zq, v_Q, ]C... Normal-mode
+  -- commands cascade to them inside nvim and come back through on_lines like
+  -- any other edit. Two things nvim cannot do here: show them (hl-MCursor is
+  -- drawn into a grid Visual Studio never draws), and repeat insert typing,
+  -- which reaches nvim as the mirror's API writes, never as keys - and those
+  -- do not cascade. So the cursors are pushed for drawing (vsneo_mcursors
+  -- [path, flat {row, byte col}]), and an insert entered with cursors becomes
+  -- a multi-caret session at their positions. nvim's cursors are set aside
+  -- for the session (vsneo_mcursor_keep tracks them through the typing) and
+  -- come back at <Esc>, one column left as the cursor goes.
+  -- ponytail: written against the docs, no nightly at hand. Unverified: that
+  -- the insert-entering command (cw) has cascaded by the time the scheduled
+  -- *:i check runs, and that clearing the namespace mid-insert is clean.
+  local mc_keep_ns = vim.api.nvim_create_namespace('vsneo_mcursor_keep')
+  local mc_restore_buf = nil
 
-local function mc_ns() return vim.api.nvim_get_namespaces()['nvim.multicursor'] end
+  local function mc_ns() return vim.api.nvim_get_namespaces()['nvim.multicursor'] end
 
-local function mc_cascading()
-  local ok, v = pcall(function() return vim.v.cascading end)
-  return ok and (v == 1 or v == true)
-end
-
-local sent_mcursors = nil
-local function send_mcursors()
-  local ns = mc_ns()
-  if not ns then return end
-  local buf = vim.api.nvim_get_current_buf()
-  local path = vim.api.nvim_buf_get_name(buf)
-  if path == '' then return end
-  local flat = {}
-  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})) do
-    flat[#flat + 1] = m[2]
-    flat[#flat + 1] = m[3]
+  local function mc_cascading()
+    local ok, v = pcall(function() return vim.v.cascading end)
+    return ok and (v == 1 or v == true)
   end
-  local signature = path .. '|' .. table.concat(flat, ',')
-  if signature == sent_mcursors then return end
-  sent_mcursors = signature
-  vim.rpcnotify(chan, 'vsneo_mcursors', path, flat)
-end
-_G.vsneo.send_mcursors = send_mcursors   -- tests
 
-local function mc_begin_insert()
-  if mc_cascading() or vim.api.nvim_get_mode().mode ~= 'i' then return end
-  local ns = mc_ns()
-  if not ns then return end
-  local buf = vim.api.nvim_get_current_buf()
-  local marks = vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})
-  if #marks == 0 then return end
-
-  -- Set aside for every insert, whoever made it: left in place, nvim
-  -- mirrors the mirror's writes at the primary onto them too, so a session
-  -- of Visual Studio carets (typing at each already) would land twice.
-  vim.api.nvim_buf_clear_namespace(buf, mc_keep_ns, 0, -1)
-  for _, m in ipairs(marks) do
-    vim.api.nvim_buf_set_extmark(buf, mc_keep_ns, m[2], m[3], { right_gravity = true })
-  end
-  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  mc_restore_buf = buf
-  if carets_from_vsneo then return send_mcursors() end   -- that session places its own carets
-
-  local cur = vim.api.nvim_win_get_cursor(0)
-  local pos = { { cur[1] - 1, cur[2], true } }
-  for _, m in ipairs(marks) do pos[#pos + 1] = { m[2], m[3], false } end
-
-  table.sort(pos, function(a, b) return a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]) end)
-  local flat, primary, last = {}, 0, nil
-  for _, p in ipairs(pos) do
-    local key = p[1] .. ':' .. p[2]
-    if key ~= last then
-      last = key
-      if p[3] then primary = #flat / 4 end
-      vim.list_extend(flat, { p[1], p[2], p[2], 0 })
-    elseif p[3] then
-      primary = #flat / 4 - 1   -- a cursor on the primary's spot: the primary
+  local sent_mcursors = nil
+  local function send_mcursors()
+    local ns = mc_ns()
+    if not ns then return end
+    local buf = vim.api.nvim_get_current_buf()
+    local path = vim.api.nvim_buf_get_name(buf)
+    if path == '' then return end
+    local flat = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})) do
+      flat[#flat + 1] = m[2]
+      flat[#flat + 1] = m[3]
     end
+    local signature = path .. '|' .. table.concat(flat, ',')
+    if signature == sent_mcursors then return end
+    sent_mcursors = signature
+    vim.rpcnotify(chan, 'vsneo_mcursors', path, flat)
   end
-  if #flat >= 8 then   -- else only the primary is left: plain insert
-    dr.visual = true   -- '.' cannot repeat typing it never saw (begin_multi_carets)
-    vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat)
-  end
-  send_mcursors()
-end
-_G.vsneo.mc_begin_insert = mc_begin_insert   -- tests
+  _G.vsneo.send_mcursors = send_mcursors   -- tests
 
-vim.api.nvim_create_autocmd('ModeChanged', {
-  group = group,
-  pattern = '*:i',
-  -- Scheduled: the cascade of the insert-entering command runs first.
-  callback = function() vim.schedule(mc_begin_insert) end,
-})
+  local function mc_begin_insert()
+    if mc_cascading() or vim.api.nvim_get_mode().mode ~= 'i' then return end
+    local ns = mc_ns()
+    if not ns then return end
+    local buf = vim.api.nvim_get_current_buf()
+    local marks = vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})
+    if #marks == 0 then return end
 
--- Restored a tick after InsertLeave: nvim's <Esc> moves its cursors one
--- column left after the autocmd, and would move these as well.
-local function mc_restore(buf)
-  local ns = mc_ns()
-  if ns and vim.api.nvim_buf_is_valid(buf) then
-    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, mc_keep_ns, 0, -1, {})) do
-      pcall(vim.api.nvim_buf_set_extmark, buf, ns, m[2], math.max(m[3] - 1, 0), {})
-    end
+    -- Set aside for every insert, whoever made it: left in place, nvim
+    -- mirrors the mirror's writes at the primary onto them too, so a session
+    -- of Visual Studio carets (typing at each already) would land twice.
     vim.api.nvim_buf_clear_namespace(buf, mc_keep_ns, 0, -1)
+    for _, m in ipairs(marks) do
+      vim.api.nvim_buf_set_extmark(buf, mc_keep_ns, m[2], m[3], { right_gravity = true })
+    end
+    vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+    mc_restore_buf = buf
+    if carets_from_vsneo then return send_mcursors() end   -- that session places its own carets
+
+    local cur = vim.api.nvim_win_get_cursor(0)
+    local pos = { { cur[1] - 1, cur[2], true } }
+    for _, m in ipairs(marks) do pos[#pos + 1] = { m[2], m[3], false } end
+
+    table.sort(pos, function(a, b) return a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]) end)
+    local flat, primary, last = {}, 0, nil
+    for _, p in ipairs(pos) do
+      local key = p[1] .. ':' .. p[2]
+      if key ~= last then
+        last = key
+        if p[3] then primary = #flat / 4 end
+        vim.list_extend(flat, { p[1], p[2], p[2], 0 })
+      elseif p[3] then
+        primary = #flat / 4 - 1   -- a cursor on the primary's spot: the primary
+      end
+    end
+    if #flat >= 8 then   -- else only the primary is left: plain insert
+      dr.visual = true   -- '.' cannot repeat typing it never saw (begin_multi_carets)
+      vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat)
+    end
+    send_mcursors()
   end
-  send_mcursors()
-end
+  _G.vsneo.mc_begin_insert = mc_begin_insert   -- tests
 
-vim.api.nvim_create_autocmd('InsertLeave', {
-  group = group,
-  callback = function()
-    carets_from_vsneo = false
-    local buf = mc_restore_buf
-    if buf == nil then return end
-    mc_restore_buf = nil
-    vim.schedule(function() mc_restore(buf) end)
-  end,
-})
+  vim.api.nvim_create_autocmd('ModeChanged', {
+    group = group,
+    pattern = '*:i',
+    -- Scheduled: the cascade of the insert-entering command runs first.
+    callback = function() vim.schedule(mc_begin_insert) end,
+  })
 
-local mcursors_on_key_ns = vim.api.nvim_create_namespace('vsneo_mcursors')
-vim.on_key(function()
-  schedule_search_scan('mcursors', 40, send_mcursors)
-end, mcursors_on_key_ns)
+  -- Restored a tick after InsertLeave: nvim's <Esc> moves its cursors one
+  -- column left after the autocmd, and would move these as well.
+  local function mc_restore(buf)
+    local ns = mc_ns()
+    if ns and vim.api.nvim_buf_is_valid(buf) then
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, mc_keep_ns, 0, -1, {})) do
+        pcall(vim.api.nvim_buf_set_extmark, buf, ns, m[2], math.max(m[3] - 1, 0), {})
+      end
+      vim.api.nvim_buf_clear_namespace(buf, mc_keep_ns, 0, -1)
+    end
+    send_mcursors()
+  end
 
-vim.api.nvim_create_autocmd({ 'BufEnter', 'TextChanged' }, {
-  group = group,
-  callback = function() schedule_search_scan('mcursors', 40, send_mcursors) end,
-})
+  vim.api.nvim_create_autocmd('InsertLeave', {
+    group = group,
+    callback = function()
+      carets_from_vsneo = false
+      local buf = mc_restore_buf
+      if buf == nil then return end
+      mc_restore_buf = nil
+      vim.schedule(function() mc_restore(buf) end)
+    end,
+  })
+
+  local mcursors_on_key_ns = vim.api.nvim_create_namespace('vsneo_mcursors')
+  vim.on_key(function()
+    schedule_search_scan('mcursors', 40, send_mcursors)
+  end, mcursors_on_key_ns)
+
+  vim.api.nvim_create_autocmd({ 'BufEnter', 'TextChanged' }, {
+    group = group,
+    callback = function() schedule_search_scan('mcursors', 40, send_mcursors) end,
+  })
+end)()
 
 -- The extension checks this after nvim_exec_lua: bump it together with
 -- Nvim/NvimProtocol.cs when the rpcnotify/rpcrequest contract changes.
-return 3
+return 4

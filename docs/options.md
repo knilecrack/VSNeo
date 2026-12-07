@@ -5,14 +5,21 @@ VSNeo; a few are Visual Studio settings or environment variables.
 
 ## Where settings go
 
-| File | Read | Notes |
-|---|---|---|
-| `~/.vsneorc` | at startup, first | Vimscript. |
-| `~/.vsneorc.lua` | at startup, after `~/.vsneorc` | Lua. Mappings with `desc` (shown by the which-key popup) belong here. |
+VSNeo reads one config, whichever it finds first:
 
-`~` is your user profile (`%USERPROFILE%`). `:source ~/.vsneorc.lua` applies
-every `vsneo_*` setting below live, no restart. A worked example of every
-option, plus presets, is in [`examples/vsneorc.lua`](../examples/vsneorc.lua).
+| Config | Read | Notes |
+|---|---|---|
+| `init.lua`, else `init.vim`, in the config directory | at startup | An ordinary Neovim config: `lua/`, `plugin/` and `after/` beside it work, and so does a plugin manager. See [Using your Neovim config](#using-your-neovim-config). |
+| `~/.vsneorc`, then `~/.vsneorc.lua` | at startup, only when the config directory has no init file | The original pair, still supported. Vimscript first, then Lua. |
+
+The config directory is `%LOCALAPPDATA%\vsneo` unless
+**Tools > Options > VSNeo > General > Config directory** or `VSNEO_CONFIG`
+names another, as a full path (a bare name or an unset `%VAR%` falls back to
+the default). `~` is your user profile (`%USERPROFILE%`). `:source` of the
+file applies every `vsneo_*` setting below live, no restart. A worked example
+of every option, plus presets, is in [`examples/vsneorc.lua`](../examples/vsneorc.lua)
+(its contents work in `init.lua` unchanged); [`examples/init.lua`](../examples/init.lua)
+is a starter with a plugin manager.
 What the cursor, motion and effect options look like, with previews:
 [`visual-features.md`](visual-features.md).
 
@@ -26,6 +33,21 @@ a Neovide config ports by renaming.
 `nvim.exe`. Empty (the default) uses `VSNEO_NVIM_PATH`, then `nvim.exe` on
 `PATH`. A changed path takes effect the next time Neovim starts.
 
+The Neovim path and the config directory are each resolved the same way, and
+only the first one found is used - they are never combined:
+
+| Order | Neovim path | Config directory |
+|---|---|---|
+| 1 | Tools > Options > VSNeo > General > **Neovim path**, when not empty | Tools > Options > VSNeo > General > **Config directory**, when not empty |
+| 2 | `VSNEO_NVIM_PATH` | `VSNEO_CONFIG` |
+| 3 | `nvim.exe` on `PATH` | `%LOCALAPPDATA%\vsneo` |
+
+Tools > Options is stored per Visual Studio instance: the experimental
+instance (`/rootsuffix Exp`) has its own values, separate from your regular
+one. An environment variable applies to every instance whose setting is
+empty, and Visual Studio reads it when it starts - set it, then restart
+Visual Studio. Both values are read once, when Neovim starts.
+
 If Neovim fails to start, the status bar says why. Fix the path and run
 **Tools > VSNeo: Restart Neovim** (`Tools.VSNeoRestart` in the Command Window
 or Tools > Options > Keyboard): it retries while no document has been attached
@@ -37,6 +59,70 @@ the extension and Visual Studio versions, the nvim path and version, the
 protocol version, session state, the last failure and the log path.
 `%TEMP%\vsneo.log` holds the full lifecycle log; it rotates to `vsneo.log.old`
 at 4 MB.
+
+## Using your Neovim config
+
+The config directory is a real Neovim config directory. By default it is
+`%LOCALAPPDATA%\vsneo`, separate from your terminal Neovim, with plugins
+installed under `%LOCALAPPDATA%\vsneo-data`. Set **Config directory** (or
+`VSNEO_CONFIG`) to any other directory; `%LOCALAPPDATA%\nvim` is your terminal
+config itself, plugins included. The setting wins over the variable (see
+[Startup, restart and diagnostics](#startup-restart-and-diagnostics)), and the
+change applies the next time Neovim starts. `:VSNeoInfo` shows the directory
+in use.
+
+VSNeo sources the init file itself, after its own defaults: `vsneo.cmd()` and
+the rest of the API exist when your config runs, your mappings win over the
+defaults, and the [options VSNeo sets](#options-vsneo-sets-for-you) are applied
+again afterwards. The config directory's `ftdetect/`, `plugin/` and `after/` files
+run after the init file, as in Neovim. `vim.g.vsneo` is `1` from the very
+start - guard on it as you would on `vim.g.vscode`:
+
+```lua
+if vim.g.vsneo then return end          -- top of a file Visual Studio must skip
+{ 'nvim-lualine/lualine.nvim', cond = not vim.g.vsneo }   -- one lazy.nvim spec
+```
+
+To share a whole lazy.nvim config, load only the specs you mark:
+
+```lua
+require('lazy').setup(specs, {
+  defaults = { cond = vim.g.vsneo and function(plugin) return plugin.vsneo end or nil },
+})
+-- { 'echasnovski/mini.ai', vsneo = true }
+```
+
+**Plugin managers.** lazy.nvim, mini.deps and `vim.pack` work. vim-plug and
+packer rely on Neovim loading plugins during its own startup, which has
+already happened; use native packages for those plugins
+(`%LOCALAPPDATA%\vsneo-data\site\pack\<group>\start\<plugin>`, or the older
+`~/.vsneo/pack/...`). `VimEnter` has passed when the config runs and Visual
+Studio's documents fire no `BufRead` events, so lazy-load on `VeryLazy`, on
+`keys`, or not at all. A first run that installs plugins delays Neovim's
+start (Visual Studio stays usable; keys go to it until Neovim is ready), up
+to two minutes before the start is reported as failed. Windows the install
+opens (lazy.nvim's progress view) are closed once the config has run.
+
+**Environment.** With the default config directory, Neovim's data directory
+is `%LOCALAPPDATA%sneo-data` too, not your terminal's `nvim-data`. Its
+`site` directory stays readable, so Treesitter parsers installed there still
+serve `af`/`if`/`]m`. With **Config directory** set, Neovim runs with
+`XDG_CONFIG_HOME` pointing at its parent, and so does everything it starts:
+`git` (lazy.nvim's clones) then does not read `~/.config/git/config`. Keep git
+settings plugin installs need (a proxy, credentials) in `~/.gitconfig`.
+
+**Which plugins fit.**
+
+| | Examples | Here |
+|---|---|---|
+| Buffer and motion | surround, text objects (mini.ai), spider, commentary, treesitter text objects | Work. |
+| Their own UI | statusline, bufferline, winbar, file trees, pickers, dashboards, which-key, noice | Draw on a grid nothing displays and cost startup time; VSNeo has its own pickers, which-key and command line. The rows a tabline or winbar would take are kept off (`showtabline=0`, `winbar=`), or every scroll would land that many lines off. |
+| Insert-mode | completion (nvim-cmp, blink), autopairs, snippets | Do nothing: typing goes to Visual Studio. Their mappings on the typing and completion keys (`<CR>`, `<Tab>`, `<C-Space>`, `<Up>`, ...) are never claimed from Visual Studio (see [Key ownership](#key-ownership)). |
+| Own the file | LSP and mason, format-on-save, auto-save, session restore, project rooters | Keep out. They start a second language server on Visual Studio's documents, write edits back into them, or open buffers Visual Studio cannot show. |
+
+A config that throws is reported in the message margin (`:messages` keeps it)
+and VSNeo carries on without the rest of it. `:VSNeoInfo` shows which config
+was read.
 
 ## Do not disturb
 
@@ -222,6 +308,26 @@ The highlights themselves, and the ticks on the vertical scrollbar, cover the
 visible lines plus a margin of at least 200 lines each way, and are rescanned
 as you scroll; the chip's count is the only whole-buffer figure.
 
+## Jump labels
+
+`s` is Vim's own command (substitute a character, the same as `cl`), so the
+labeled jump does not take it unless you ask. Set the option in your rc; it is
+read once, after the rc, and a mapping of your own on `s` wins. To keep `s`
+and still have the jump, bind `vsneo.jump()` or `vsneo.jump_words()` to
+another key instead.
+
+| Option | Default | |
+|---|---|---|
+| `vim.g.vsneo_s_jump` | off | `'flash'` (or `true`): `s` is the flash.nvim-style jump - type characters to narrow the visible matches, then the label. `'words'`: `s` is the EasyMotion / PeasyMotion-style jump - every word start in the window is labeled at once, one key for the nearest words and two for the rest. While a macro records or runs, `s` is Vim's own either way. |
+| `vim.g.vsneo_jump_char_window` | `false` | `f` / `F` / `t` / `T` label matches across the visible window, as flash.nvim's char mode does, instead of on the cursor line only. See the default mappings below. |
+| `vim.g.vsneo_jump_backdrop` | `true` | Dim the text being searched while flash-style labels are up (`s` in `'flash'` style, `f`/`F`/`t`/`T`). The word jump never dims. |
+
+```lua
+vim.g.vsneo_s_jump = 'words'
+-- or, leaving s alone:
+vim.keymap.set('n', '<leader>j', function() vsneo.jump_words() end, { desc = 'Jump to a word' })
+```
+
 ## Undo flash
 
 | Option | Default | |
@@ -360,8 +466,19 @@ Modes: `n` Normal, `i` Insert, `x` Visual, `s` Select, `v` Visual and Select,
 `c` Command-line, `r` Replace, `o` Operator-pending, `a` all. Join modes with
 `-` as in IdeaVim: `n-v` is Normal and Visual, `n-i-x` adds Insert (a list,
 not a range). Rules are read from a local immutable
-snapshot on the key path and take effect immediately; put them in `~/.vsneorc`
-or `~/.vsneorc.lua` to restore them at startup.
+snapshot on the key path and take effect immediately; put them in your config
+to restore them at startup.
+
+An insert mapping on a named key (`imap <Left> <Esc>`) claims that key without
+a rule. The typing keys - `<CR>`, `<BS>`, `<Tab>`, `<S-Tab>`, `<Del>` - and
+the ones completion plugins map besides them - `<C-Space>`, `<Up>`, `<Down>`,
+`<C-e>`, `<C-y>`, `<C-f>`, `<C-b>`, `<C-k>` - are claimed only from a global
+mapping your config's own files made (the init file, its `lua/` and
+`plugin/`, a lazy.nvim spec's `config` function, the rc pair; re-sourcing one
+counts), or one present at a `:lua vsneo.keymaps_refresh()`. Pairing and
+completion plugins map exactly these, and Enter and Tab would stop reaching
+IntelliSense: what a plugin's `setup()` maps, or lazy.nvim's `keys` on its
+behalf, is not claimed. `:Sethandler <CR> i:vim` claims one regardless.
 
 VSNeo unbinds Ctrl+E, D, U, B, Y, R, W, O, I, N and P from Visual Studio at
 every startup so Vim can have them, and a binding you add back in Tools >
@@ -500,7 +617,8 @@ From Lua, in mappings:
 | `vsneo.seeky(mode, query)` | Open the Seeky picker (modes as `:Seeky`), recording a jump first. Grep and symbol picks land on the match; others on the first non-blank. |
 | `vsneo.multi_edit()` | Arm a multi-edit: the next change (`cw`, `ciw`, ...) is replayed at every match of the last search. |
 | `vsneo.multi_caret(where)` | Put a Visual Studio caret on every match of the last search and enter insert mode: typing lands at all of them at once, IntelliSense included; `<Esc>` drops the extra carets. Matches are selected (typing replaces them); `'start'` / `'end'` put an empty caret before / after each instead. `\zs`/`\ze` narrow the match as in `/`. Up to 1000 matches, single-line; `.` and macros do not repeat it. See [Multiple carets](#multiple-carets). |
-| `vsneo.jump()` | The labeled jump to any visible match that `s` runs (flash-style), for binding to another key. |
+| `vsneo.jump()` | The flash-style labeled jump to any visible match: type characters, then the label. On `s` with `vim.g.vsneo_s_jump = 'flash'`, or bind it to a key of your own. |
+| `vsneo.jump_words()` | The word jump (EasyMotion / PeasyMotion-style): every word start in the visible window is labeled at once, one key for the nearest and two for the rest. On `s` with `vim.g.vsneo_s_jump = 'words'`, or bind it to a key of your own. |
 | `vsneo.cmd_select(name)` | Run a command that changes the selection, then take that selection into nvim's visual mode: `Edit.ExpandSelection`, `Edit.SelectCurrentWord`, `Edit.SelectToDefinition`... |
 | `vsneo.operator(name)` | A Visual Studio command as a Vim operator. Returns the rhs for an `expr` mapping: `vim.keymap.set({ 'n', 'x' }, 'gs', vsneo.operator('Edit.SortLines'), { expr = true })`, then `gsap`, `gs3j`, visual `gs`. The range is selected in the editor, the command runs over it, and the selection collapses to its start. A blockwise visual selection (`<C-v>`) is passed as the plain range from its first to its last position, so the command acts on the whole lines in between, not on the block. |
 | `vsneo.keymaps_refresh()` | Resend the mapping tables the which-key popup reads, after defining mappings on the command line. |
@@ -540,8 +658,8 @@ Rebind any of these in your rc.
 | `<C-6>` / `<C-^>` | Alternate document, repeated presses walk further back |
 | `gb` | Labeled jump to any open tab |
 | `"` | Register peek popup |
-| `s` | Jump to any visible match: type characters, then the label (flash-style). While a macro records or runs, labels stand down and `s` is Vim's own (`cl`), so the register replays |
-| `f` / `F` / `t` / `T` | As in Vim; with several matches on the line, labels pick one. No labels while a macro records or runs, so a recorded `fx` replays as Vim's `fx` |
+| `s` | Vim's own (`cl`) by default. With `vim.g.vsneo_s_jump` set (see Jump labels): a labeled jump. `'flash'`: type characters, then the label; the text being searched is dimmed while labels are up. `'words'`: every word start in the window gets a label at once, with nothing to type first and no dimming; the nearest words take one key, the rest two (a prefix, after which only its words stay labeled), and any key that is no label cancels. Labels are the 26 lowercase letters, then the uppercase ones, then two keys (`;a` ... `;z`): 78 in all, nearest matches first. While a macro records or runs, labels stand down and `s` is Vim's own (`cl`), so the register replays |
+| `f` / `F` / `t` / `T` | As in Vim; with several matches on the line, labels pick one. No labels while a macro records or runs, so a recorded `fx` replays as Vim's `fx`. With `vim.g.vsneo_jump_char_window = true` (off by default) they work as flash.nvim's char mode with `jump_labels`: across the lines of the visible window in the motion's direction, the cursor goes to the first match at once and the further ones get labels. Any key that is not a label runs as itself, and `h` `j` `k` `l` `i` `a` `r` `d` `c` are never labels, so `fpj` or `fpi` need no Escape. Case follows `'ignorecase'`/`'smartcase'`, `t`/`T` stop one character short (a match with no character on that side of its line is passed over), and `;`/`,` continue from the landing as native repeats, which match the typed case only (with more than 41 further matches `;` starts a two-key label instead). The motion's own key repeats too, as in flash: after `fp`, `f` goes to the next match and `F` to the previous, across lines and past the window, until another key is typed or the cursor moves some other way. Counts, macros and operators (`dfx`) stay Vim's own |
 | `ZZ` / `ZQ` | Close the document |
 | `g-` / `g+` | Visual Studio's undo / redo, one step (only if your rc leaves the keys unmapped) |
 | `U` | Visual Studio's undo, one step: there is no line undo (same) |
@@ -606,9 +724,13 @@ this one can be undone: set `vim.g.vsneo_syntax = 1` (or `true`) and run
 
 ## Environment variables
 
+A Tools > Options value always wins over its variable; the full order is under
+[Startup, restart and diagnostics](#startup-restart-and-diagnostics).
+
 | Variable | |
 |---|---|
 | `VSNEO_NVIM_PATH` | Full path to `nvim.exe` when Tools > Options > VSNeo > Neovim path is empty and it is not on `PATH`. |
+| `VSNEO_CONFIG` | The Neovim config directory when Tools > Options > VSNeo > Config directory is empty. Default `%LOCALAPPDATA%\vsneo`. |
 | `VSNEO_TRACE_KEYS` | `1` logs every key decision to `%TEMP%\vsneo.log` (diagnostics). |
 
 ## Presets

@@ -64,6 +64,7 @@ internal sealed class JumpBeacon
     private ITrackingPoint? _anchor;     // line start the bar sits on, while visible
     private bool _pending;               // one flash queued for after layout
     private bool _closed;
+    private MousePress _press;
 
     public JumpBeacon(IWpfTextView view, IEditorFormatMapService formatMapService)
     {
@@ -71,6 +72,7 @@ internal sealed class JumpBeacon
         _formatMapService = formatMapService;
 
         view.Caret.PositionChanged += OnCaretMoved;
+        MousePress.Hook();
         view.LayoutChanged += OnLayoutChanged;
         view.GotAggregateFocus += OnGotFocus;
         view.Closed += OnClosed;
@@ -89,8 +91,12 @@ internal sealed class JumpBeacon
             return;
         }
 
+        // Asked first, before any early return: the press's first caret
+        // move must claim it (the click), or the drag's first move would.
+        bool drag = _press.IsDrag();
+
         var state = State;
-        if (!Enabled(state) || !_view.HasAggregateFocus)
+        if (drag || !Enabled(state) || !_view.HasAggregateFocus)
         {
             return;
         }
@@ -105,6 +111,9 @@ internal sealed class JumpBeacon
         // region is still a jump the eye has to follow.
         int from = e.OldPosition.BufferPosition.GetContainingLine().LineNumber;
         int to = e.NewPosition.BufferPosition.GetContainingLine().LineNumber;
+
+        // A fast mouse drag (skipped above) crosses the jump threshold
+        // between two mouse moves; only the click is a jump to find.
         if (Math.Abs(to - from) < Math.Max(1, state.BeaconMinJump))
         {
             return;

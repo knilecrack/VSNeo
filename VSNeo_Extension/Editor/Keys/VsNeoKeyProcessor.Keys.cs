@@ -9,6 +9,13 @@ namespace VSNeo_Extension.Editor;
 // Named keys and chords, and the Ctrl-O / replace-Escape windows they open.
 internal sealed partial class VsNeoKeyProcessor
 {
+    /// <summary>Ends a key-repeat run (KeyRepeat); never handles the key.</summary>
+    public override void PreviewKeyUp(KeyEventArgs args)
+    {
+        using var perf = Perf.Time("VsNeoKeyProcessor.PreviewKeyUp");
+        KeyRepeat.KeyUp(args); // static writes, no I/O
+    }
+
     /// <summary>
     /// Named keys and modified chords: Esc, CR, arrows, &lt;C-w&gt;. Anything that
     /// has no character to speak of, or whose character would be wrong.
@@ -19,6 +26,7 @@ internal sealed partial class VsNeoKeyProcessor
         // WPF key events arrive on the UI thread; SyncCaretToNvim requires
         // it, and stating it lets the analyzer prove the call below.
         ThreadHelper.ThrowIfNotOnUIThread();
+        KeyRepeat.KeyDown(args); // static writes, no I/O
         if (!VSNeoSettings.Enabled)
         {
             EnsureOverwriteOff();

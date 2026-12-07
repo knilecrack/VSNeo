@@ -26,6 +26,19 @@ end
 local function keys(k) req('nvim_input', k); lua('vim.wait(40)') end
 local function lines() return req('nvim_buf_get_lines', 0, 0, -1, false) end
 
+eq(lua('return vim.fn.maparg("s", "n")'), '', 's is unmapped without vim.g.vsneo_s_jump')
+-- and so it is Vim's substitute: delete the character, enter insert
+req('nvim_buf_set_lines', 0, 0, -1, false, { 'abcdef' })
+req('nvim_win_set_cursor', 0, { 1, 1 })
+keys('s')
+eq(req('nvim_get_mode').mode, 'i', 's enters insert mode')
+eq(lines()[1], 'acdef', 's deletes the character under the cursor')
+keys('<Esc>')
+req('nvim_win_set_cursor', 0, { 1, 0 })
+keys('3s')
+eq(lines()[1], 'ef', '3s deletes three')
+keys('<Esc>')
+
 req('nvim_buf_set_lines', 0, 0, -1, false, { 'a x1 x2 x3', 'b x1 x2 x3' })
 req('nvim_win_set_cursor', 0, { 1, 0 })
 for _, k in ipairs({ 'qa', 'fx', 'dw', 'q' }) do keys(k) end

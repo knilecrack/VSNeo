@@ -231,6 +231,16 @@ local function overlay_labels(items)
   vim.rpcnotify(chan, 'vsneo_overlay_labels', items)
 end
 
+--- flash.nvim's backdrop: the text a jump searches is dimmed behind its
+--- labels. 0-based lines, byte columns, the end exclusive; an end column
+--- of -1 runs to the end of that line. Call after overlay_active(1); closing
+--- the overlay clears it. vim.g.vsneo_jump_backdrop = false turns it off.
+local function overlay_backdrop(line1, col1, line2, col2)
+  local v = vim.g.vsneo_jump_backdrop
+  if v == false or v == 0 then return end
+  vim.rpcnotify(chan, 'vsneo_overlay_backdrop', { line1, col1, line2, col2 })
+end
+
 --- Reads the label key of a labeled tab jump, driven from C# (TabJumper).
 --- Sends back the picked label, or an empty string when Escape cancels.
 function _G.vsneo._tab_jump_read()
@@ -241,6 +251,147 @@ function _G.vsneo._tab_jump_read()
 end
 
 local JUMP_LABELS = 'asdfghjklqwertyuiopzxcvbnm'
+-- Past the 52 single keys (lower, then upper), labels are two keys: this
+-- prefix and a lowercase letter. 78 in all.
+local JUMP_LABEL_PREFIX = ';'
+
+--- Labels the matches (nearest first, so the nearest get the single keys)
+--- and appends their boxes to items. taken holds the lowercased characters
+--- that must not be labels - the ones that would extend the pattern - and
+--- exclude the single keys, in their own case, to keep free.
+local function assign_jump_labels(matches, items, taken, exclude)
+  taken = taken or {}
+  local labels = {}
+  local function add(prefix, letters)
+    for i = 1, #letters do
+      local l = letters:sub(i, i)
+      local free = prefix ~= '' or not (exclude and exclude:find(l, 1, true))
+      if free and not taken[l:lower()] then labels[#labels + 1] = prefix .. l end
+    end
+  end
+  add('', JUMP_LABELS)
+  add('', JUMP_LABELS:upper())
+  if not taken[JUMP_LABEL_PREFIX] then add(JUMP_LABEL_PREFIX, JUMP_LABELS) end
+  for i, match in ipairs(matches) do
+    match.label = labels[i]
+    if match.label then
+      items[#items + 1] = { match.line, match.col, match.col + 1, match.label }
+    end
+  end
+end
+
+--- The match a typed key picks, reading the second key of a two-key label.
+--- Second value: true when keys were consumed without naming a label (the
+--- prefix, then anything that is not one) - a cancel, not a pattern key.
+local function pick_jump_label(matches, ch)
+  local consumed = false
+  if ch == JUMP_LABEL_PREFIX then
+    local two_key = false
+    for _, match in ipairs(matches) do
+      if match.label and #match.label == 2 then two_key = true break end
+    end
+    if not two_key then return nil, false end
+    local ok, second = pcall(vim.fn.getcharstr)
+    if not ok then return nil, true end
+    ch = JUMP_LABEL_PREFIX .. second
+    consumed = true
+  end
+  for _, match in ipairs(matches) do
+    if match.label == ch then return match, false end
+  end
+  return nil, consumed
+end
+
+--- A line inside a closed fold, other than the one line the fold shows:
+--- Visual Studio draws nothing there, so it is no target for a label.
+local function line_hidden(lnum)
+  local closed = vim.fn.foldclosed(lnum)
+  return closed ~= -1 and closed ~= lnum
+end
+
+--- Nearest first: by line distance from the cursor, then by column.
+local function sort_nearest(matches, cursor)
+  table.sort(matches, function(a, b)
+    local da = math.abs(a.line - (cursor[1] - 1)) * 10000 + math.abs(a.col - cursor[2])
+    local db = math.abs(b.line - (cursor[1] - 1)) * 10000 + math.abs(b.col - cursor[2])
+    return da < db
+  end)
+end
+
+--- EasyMotion / PeasyMotion-style jump: every word start in the visible
+--- window is labeled at once, nothing to type first. The nearest words get
+--- one key; when the 26 run out, the last keys of the alphabet become
+--- prefixes of two-key labels (up to 676 targets). After a prefix only its
+--- words stay labeled, by their second key. Any key that is no label
+--- cancels. No backdrop: the labels cover the screen as it is.
+function _G.vsneo.jump_words()
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local matches = {}
+  for lnum = vim.fn.line('w0'), vim.fn.line('w$') do
+    if not line_hidden(lnum) then
+      local text = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
+      local from = 1
+      while true do
+        -- Bytes past ASCII count as word characters: a multibyte letter
+        -- must not split its word.
+        local s = text:find('%f[%w_\128-\255]', from)
+        if not s then break end
+        if lnum ~= cursor[1] or s - 1 ~= cursor[2] then
+          matches[#matches + 1] = { line = lnum - 1, col = s - 1 }
+        end
+        from = s + 1
+      end
+    end
+  end
+  if #matches == 0 then return end
+  sort_nearest(matches, cursor)
+
+  -- The fewest prefixes that cover every target: each one trades a single
+  -- key for 26 two-key labels.
+  local keys = #JUMP_LABELS
+  local prefixes = 0
+  while (keys - prefixes) + prefixes * keys < #matches and prefixes < keys do
+    prefixes = prefixes + 1
+  end
+  local labels = {}
+  for i = 1, keys - prefixes do labels[#labels + 1] = JUMP_LABELS:sub(i, i) end
+  for p = keys - prefixes + 1, keys do
+    for i = 1, keys do labels[#labels + 1] = JUMP_LABELS:sub(p, p) .. JUMP_LABELS:sub(i, i) end
+  end
+  for i, match in ipairs(matches) do match.label = labels[i] end
+
+  overlay_active(1)
+  local typed, target = '', nil
+  while not target do
+    local items, live = {}, {}
+    for _, match in ipairs(matches) do
+      if match.label and match.label:sub(1, #typed) == typed then
+        live[#live + 1] = match
+        items[#items + 1] = { match.line, match.col, match.col + 1, match.label:sub(#typed + 1) }
+      end
+    end
+    if #live == 0 then break end
+    overlay_labels(items)
+
+    local ok, ch = pcall(vim.fn.getcharstr)
+    if not ok or #ch ~= 1 then break end   -- a special key cancels; Escape matches no label
+    typed = typed .. ch
+    for _, match in ipairs(live) do
+      if match.label == typed then target = match break end
+    end
+  end
+  overlay_labels({})
+  overlay_active(false)
+  -- After the overlay is closed, and guarded: the buffer can have changed
+  -- under the prompt, and an error here used to leave the overlay open -
+  -- labels painted, Escape and Enter still routed to nvim.
+  if target then
+    pcall(function()
+      vim.cmd("normal! m'")   -- jumplist, so '' walks back
+      vim.api.nvim_win_set_cursor(0, { target.line + 1, target.col })
+    end)
+  end
+end
 
 --- flash-style jump: s, type to narrow the visible matches, press the shown
 --- label to land on it. <CR> lands on the nearest match, <BS> edits the
@@ -248,16 +399,20 @@ local JUMP_LABELS = 'asdfghjklqwertyuiopzxcvbnm'
 --- visible window only.
 function _G.vsneo.jump()
   overlay_active(1)
+  overlay_backdrop(vim.fn.line('w0') - 1, 0, vim.fn.line('w$') - 1, -1)
 
   local function finish()
     overlay_labels({})
     overlay_active(false)   -- a boolean: 0 is truthy in Lua and would send 1
   end
 
+  -- The overlay closes first, and the landing is guarded: see jump_words.
   local function land(match)
-    vim.cmd("normal! m'")   -- jumplist, so '' walks back
-    vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
     finish()
+    pcall(function()
+      vim.cmd("normal! m'")   -- jumplist, so '' walks back
+      vim.api.nvim_win_set_cursor(0, { match.line + 1, match.col })
+    end)
   end
 
   local pattern = ''
@@ -267,7 +422,8 @@ function _G.vsneo.jump()
       local cursor = vim.api.nvim_win_get_cursor(0)
       local needle = pattern:lower()
       for lnum = vim.fn.line('w0'), vim.fn.line('w$') do
-        local text = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
+        local text = line_hidden(lnum) and ''
+          or vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ''
         local from = 1
         while true do
           local start = text:lower():find(needle, from, true)
@@ -276,11 +432,7 @@ function _G.vsneo.jump()
           from = start + 1
         end
       end
-      table.sort(matches, function(a, b)
-        local da = math.abs(a.line - (cursor[1] - 1)) * 10000 + math.abs(a.col - cursor[2])
-        local db = math.abs(b.line - (cursor[1] - 1)) * 10000 + math.abs(b.col - cursor[2])
-        return da < db
-      end)
+      sort_nearest(matches, cursor)
     end
 
     -- flash's rule: a label must not be a character that would extend the
@@ -293,23 +445,14 @@ function _G.vsneo.jump()
       local after = text:sub(match.col + #pattern + 1, match.col + #pattern + 1):lower()
       if after ~= '' then taken[after] = true end
     end
-    local labels = {}
-    for i = 1, #JUMP_LABELS do
-      local l = JUMP_LABELS:sub(i, i)
-      if not taken[l] then labels[#labels + 1] = l end
-    end
 
     -- [line, startByte, endByte, text]: empty text marks the whole match,
     -- text is the label box over its first character.
     local items = {}
-    for i, match in ipairs(matches) do
+    for _, match in ipairs(matches) do
       items[#items + 1] = { match.line, match.col, match.col + #pattern, '' }
-      local label = labels[i] or ''
-      if label ~= '' then
-        match.label = label
-        items[#items + 1] = { match.line, match.col, match.col + 1, label }
-      end
     end
+    assign_jump_labels(matches, items, taken)
     overlay_labels(items)
 
     -- A unique match is already the answer; flash does not wait either.
@@ -328,9 +471,9 @@ function _G.vsneo.jump()
       pattern = pattern:sub(1, -2)
       if pattern == '' then finish() return end
     elseif #ch == 1 then                    -- a printable ASCII byte
-      for _, match in ipairs(matches) do
-        if match.label == ch then land(match) return end
-      end
+      local match, consumed = pick_jump_label(matches, ch)
+      if match then land(match) return end
+      if consumed then finish() return end
       pattern = pattern .. ch
     else
       finish()                              -- any other special key cancels

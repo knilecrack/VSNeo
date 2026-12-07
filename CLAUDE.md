@@ -94,6 +94,7 @@ every consumer.
                                  the handshake and version gate, Notifications.cs the message switchboard,
                                  Input.cs the key path and its replay hold
       Nvim/NvimProtocol.cs       the rpcnotify/rpcrequest contract version (checked after load)
+      Nvim/NvimLaunch.cs         nvim's arguments and config directory (NVIM_APPNAME/XDG_CONFIG_HOME), pure, unit-tested
       Nvim/KeymapCatalog.cs      pushed mapping tables + which-key prefix matching, pure, unit-tested
       Nvim/PromptState.cs        ext_cmdline/ext_messages/ext_popupmenu state + the pager, unit-tested
       Nvim/SearchState.cs        hlsearch matches, count, colors and yank segments, unit-tested
@@ -105,7 +106,8 @@ every consumer.
       Nvim/NvimStateHub.cs       companion rpcnotify -> cached mode + cursor; redraw -> cmdline + messages;
                                  Redraw.cs dispatches the stream, Folds.cs folds and number settings,
                                  Keymaps.cs keymaps/recording, Effects.cs cursor effects, Overlay.cs
-                                 jump labels, and NvimStateTypes.cs holds the payload structs
+                                 jump labels, StatusLine.cs the vsneo_statusline snapshot, and
+                                 NvimStateTypes.cs holds the payload structs
       Editor/Keys/VsNeoKeyProcessorProvider.cs   the synchronous decision point (WPF keys); Keys.cs handles named
                                             keys and the Ctrl-O windows, Text.cs typed text plus VS-side
                                             undo/redo, Peek.cs which-key and the register/mark peeks
@@ -136,7 +138,7 @@ every consumer.
                                             window, noice.nvim-style (kind chip, per-kind accent);
                                             Input.cs draws the line, Completions.cs the popup,
                                             Theme.cs the colors, Classify.cs the accent, Native.cs
-                                            the window styles
+                                            the window styles and placement
       Editor/RelativeLineNumberMargin.cs    relative line numbers, Vim-style; Render.cs draws,
                                             Glyphs.cs caches shaped numbers, Native.cs hides the
                                             margin VS owns
@@ -169,7 +171,7 @@ every consumer.
       Editor/UndoFlashAdornment.cs          highlight-undo.nvim style flash of what u / <C-r> changed
       Editor/YankFlashAdornment.cs          highlight-on-yank flash, focused view only
       Editor/VisualBlockCaretAdornment.cs   the cursor block in visual mode
-      Editor/OverlayLabelsAdornment.cs      labels for s (jump) and f/t (flash-style)
+      Editor/OverlayLabelsAdornment.cs      jump labels (opt-in s, f/t) and the flash-style backdrop behind them
       Editor/WhichKeyPopup.cs               which-key style pending-prefix popup
       Editor/PeekPopup.cs                   register (") and mark peek popup
       Editor/SolutionExplorerVim.cs         opt-in Vim navigation in Solution Explorer: an InputManager filter
@@ -472,8 +474,49 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
    works end to end. *(done)*
 4. **`ext_messages`, search highlights, `hlsearch`.** *(done: ext_messages margin,
    mode text, and hlsearch adornment all implemented)*
-5. **Opt-in config loading** — `vim.g.vsneo` is already set. Text-manipulating
-   plugins will work; anything drawing its own UI will not.
+5. **Config loading** — one config, either/or: `init.lua` (else `init.vim`) in
+   the config directory, else the `~/.vsneorc` pair. The directory is
+   `%LOCALAPPDATA%\vsneo` (`NVIM_APPNAME=vsneo`, apart from the terminal
+   config), or Options > Config directory / `VSNEO_CONFIG`, which
+   `Nvim/NvimLaunch.cs` turns into `XDG_CONFIG_HOME` + `NVIM_APPNAME` - the
+   only way nvim takes a location. nvim still starts with `-u NORC`: the
+   companion sources the init file at the rc point (`060-syntax.lua`), after
+   its defaults and API, before the forced options. Sourcing it at nvim's
+   startup instead was rejected (see `docs/experiments.md`). `g:vsneo` is set
+   by `--cmd` so `plugin/` files and plugin specs can guard on it. The
+   companion's `nvim_exec_lua` has a 120 s timeout because a plugin manager's
+   first run installs inside it. Typing keys (`<CR>` `<BS>` `<Tab>` `<S-Tab>`
+   `<Del>`, and the completion keys `<C-Space>` `<Up>` `<Down>` `<C-e>`
+   `<C-y>` `<C-f>` `<C-b>` `<C-k>`) are claimed in insert only from a global
+   mapping the user's own files made, or one present at
+   `vsneo.keymaps_refresh()`: autopairs and completion plugins map them, and
+   claiming those took Enter and Tab from IntelliSense. Who made a mapping is
+   recorded by wrapping `vim.api.nvim_set_keymap` (the first stack frame
+   outside `$VIMRUNTIME`): a Lua mapping's `sid` is the script being sourced,
+   so a plugin's `setup()` called from init.lua carries init.lua's.
+   The config directory is kept off the runtimepath during nvim's startup
+   (`NvimLaunch.HideConfigDirectory`) and put back before the init file runs;
+   its `ftdetect/` (into `filetypedetect`: startup's detection ran while it was
+   hidden, and loads once), `plugin/` and `after/plugin/` are sourced after it (unless a plugin
+   manager already did), as Neovim orders them - at startup they ran before
+   init.lua's mapleader and before the companion's defaults. After sourcing,
+   the companion also restores `packpath` (lazy.nvim resets it), closes floats
+   the config opened and returns to the window it was in (lazy.nvim's install
+   view), forces `showtabline=0` and `winbar=` (a row each off nvim's window;
+   also re-checked, scheduled, after BufWinEnter/WinNew/VeryLazy/LazyLoad,
+   since OptionSet does not fire inside another autocmd),
+   and stops Treesitter again after the config's own FileType handlers. The
+   default app name moves the data directory to `vsneo-data`, so the
+   terminal's `nvim-data\site` (Treesitter parsers) is appended to the
+   runtimepath. Two things the first real run
+   found: lazy.nvim resets the runtimepath at setup, which here lands after
+   nvim's startup load rather than before it - matchit's `%` mapping stayed
+   and its autoload directory went (`Unknown function:
+   matchit#Match_wrapper`), so the companion re-appends whatever the config
+   dropped; and the options page is only readable on the UI thread, so
+   nvim's start awaits that read (`optionsLoaded` in `InitializeAsync`) -
+   resolved before it, the Neovim path and config directory options were
+   always the defaults at startup. *(done)*
 
 ## Open work and known issues
 
@@ -545,13 +588,13 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   work because restoring it immediately adjusts the window again.
   nvim does not service RPC between the keys of a sequence (`gg`, `dw`, `"a`),
   so a `note_viewport` sent after the first key runs after the last one, with
-  view state from before the command: the showcmd margin appearing on `g`
-  resizes the view and flushes, and the old cursor came back after `gg`.
+  view state from before the command: the showcmd margin that once appeared
+  on `g` resized the view and flushed, and the old cursor came back after `gg`.
   Every `note_viewport` therefore carries nvim's cursor as the hub last saw
   it; the companion drops the update (returns false) when the cursor has moved
   since, and the extension resends from fresh state. The topline goes along
   too: `zz`/`zt`/`zb` scroll without moving the cursor, and an update queued
-  behind the first `z` (the showcmd margin resizes the view) put the old
+  behind the first `z` (then the showcmd margin resized the view) put the old
   topline back right after `zz` - before Visual Studio heard the scroll, or
   after, with the restore dropped as an echo. `zz` intermittently did
   nothing. The companion accepts the topline Visual Studio last heard or
@@ -1043,6 +1086,10 @@ the project when its logic can run without VS. The project is deliberately
 not in `VSNeo.slnx`, so the VSIX build is untouched; CI runs it as the
 `unit` job, which gates `build` like the Lua suites do.
 
-Formatting is gated in CI over the solution and both test projects:
+Formatting is gated in CI over the solution and both test projects. Run them
+from the repo root: `--exclude` resolves against the current folder and
+skips every file outside it.
 
-    dotnet format whitespace VSNeo.slnx --verify-no-changes
+    dotnet format whitespace VSNeo.slnx --verify-no-changes --exclude external
+    dotnet format whitespace tests/dotnet/VSNeo.Tests/VSNeo.Tests.csproj --verify-no-changes --exclude external
+    dotnet format whitespace tests/dotnet/VSNeo.Benchmarks/VSNeo.Benchmarks.csproj --verify-no-changes --exclude external

@@ -54,7 +54,13 @@ internal sealed partial class VsNeoCommandFilter
         // stale cursor.
         if (session.State.Mode == VimMode.Replace)
         {
-            return TryHandleReplaceKey(group, id);
+            if (!TryHandleReplaceKey(group, id))
+            {
+                return false;
+            }
+
+            NoteNavigationKey(group, id);
+            return true;
         }
 
         if (NormalModeKeyFor(group, id) == null)
@@ -69,6 +75,7 @@ internal sealed partial class VsNeoCommandFilter
             return false;
         }
 
+        NoteNavigationKey(group, id);
         Log.Key("  (navigation key claimed by the priority target)");
         return true;
     }

@@ -191,6 +191,9 @@ internal sealed partial class NvimStateHub
             case "vsneo_overlay_labels":
                 HandleOverlayLabels(args);
                 return;
+            case "vsneo_overlay_backdrop":
+                HandleOverlayBackdrop(args);
+                return;
             case "vsneo_folds_changed":
                 HandleFoldsChanged(args);
                 return;

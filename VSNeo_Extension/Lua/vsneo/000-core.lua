@@ -32,16 +32,24 @@ vim.cmd('filetype plugin indent on')
 -- cannot tell "the user wants syntax" apart. Stopping it can restore legacy
 -- syntax for the buffer, which is cleared again right after.
 vim.cmd('syntax off')
+local function syntax_stays_off(buf)
+  -- 1 or true: every other switch accepts both, and vim.g.vsneo_syntax =
+  -- true from a Lua rc used to do nothing.
+  local s = vim.g.vsneo_syntax
+  if s == 1 or s == true or not vim.api.nvim_buf_is_valid(buf) then return end
+  if vim.treesitter.highlighter.active[buf] then
+    pcall(vim.treesitter.stop, buf)
+  end
+  vim.bo[buf].syntax = ''
+end
 vim.api.nvim_create_autocmd('FileType', {
   callback = function(args)
-    -- 1 or true: every other switch accepts both, and vim.g.vsneo_syntax =
-    -- true from a Lua rc used to do nothing.
-    local s = vim.g.vsneo_syntax
-    if s == 1 or s == true then return end
-    if vim.treesitter.highlighter.active[args.buf] then
-      pcall(vim.treesitter.stop, args.buf)
-    end
-    vim.bo[args.buf].syntax = ''
+    syntax_stays_off(args.buf)
+    -- Again once every FileType handler has run: this one is registered
+    -- before the user's config, so a config's own 'FileType * lua
+    -- vim.treesitter.start()' (nvim-treesitter's main branch, LazyVim) ran
+    -- after the stop above and left highlighting on for every buffer.
+    vim.schedule(function() syntax_stays_off(args.buf) end)
   end,
 })
 
@@ -57,7 +65,7 @@ vim.o.wrap = false
 vim.o.sidescrolloff = 0
 
 -- Visual Studio keeps its first visible line when the view changes height
--- (the showcmd margin appearing on the first key of zz is one row), and so
+-- (a resize of the window; the old showcmd margin did it on every zz), and so
 -- must nvim: the default 'cursor' re-scrolls the window on every resize.
 vim.o.splitkeep = 'topline'
 

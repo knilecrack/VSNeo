@@ -685,6 +685,24 @@ vim.api.nvim_create_autocmd('ModeChanged', {
   callback = push,
 })
 
+-- nvim 0.13: zq{motion} (multicursor placement) fires ModeChanged into
+-- operator-pending (n:no) and none back out when it completes, so
+-- op_pending - and the mode every push reports - stayed 'no' until the next
+-- real mode change: clicks sent <Esc>, the caret echo stood down, the badge
+-- was wrong. CmdAtom runs once an action has completed, when nvim_get_mode
+-- is the truth: a stale flag is cleared there and the state pushed once.
+if vim.fn.exists('##CmdAtom') == 1 then
+  vim.api.nvim_create_autocmd('CmdAtom', {
+    group = group,
+    callback = function()
+      if op_pending and vim.api.nvim_get_mode().mode:sub(1, 2) ~= 'no' then
+        op_pending = false
+        push()
+      end
+    end,
+  })
+end
+
 -- Every <Esc> ends with a push, whether or not it changed anything. The
 -- extension's mode cache only moves when a push arrives, and a push only
 -- comes from a mode change or a cursor move - so a cache that ever read

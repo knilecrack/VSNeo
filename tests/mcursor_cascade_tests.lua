@@ -131,5 +131,14 @@ req('nvim_win_set_cursor', 0, { 5, 0 })
 keys('.')
 eq(all(), 'XY bar|XY bar|XY bar|uno two|uno two', 'ciw after a cursor session repeats with its text')
 
+-- zq{motion} leaves operator-pending without a ModeChanged back to normal;
+-- the state push must not keep reporting 'no' after it.
+scene({ 'foo x', 'foo y' })
+lua("vim.fn.setreg('/', 'foo')")
+keys('zqn')
+local state = last('vsneo_state')
+eq(state and state[2], 'n', 'mode reported as normal once zqn completes')
+eq(cursors(), '0:0,1:0', 'zqn placed a cursor on each match')
+
 vim.fn.jobstop(chan)
 print('mcursor_cascade_tests: ok')

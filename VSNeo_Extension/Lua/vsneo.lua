@@ -4829,24 +4829,29 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       return
     end
 
-    -- i_CTRL-O runs one normal-mode command and comes back, and CTRL-R =
-    -- (the macro rewrite's <C-r><C-o>=) visits the command line: the same
-    -- session, not a leave and a new entry. As two, the text after the
-    -- excursion was a change of its own with no keys to replay, and on 0.13
-    -- one session atom had two changes waiting for it.
-    local function excursion(m) return m:sub(1, 3) == 'niI' or m == 'c' end
-    if (old == 'i' and excursion(new)) or (new == 'i' and excursion(old)) then
+    -- CTRL-R = (the macro rewrite's <C-r><C-o>=) visits the command line:
+    -- the same session, not a leave and a new entry.
+    if (old == 'i' and new == 'c') or (old == 'c' and new == 'i') then
       return
     end
+    -- i_CTRL-O splits the session as Vim's redo does: the part before it is
+    -- a change of its own (cw's atom ends at the <C-o> on 0.13), and the
+    -- insert it comes back to repeats as i plus what was typed after - or,
+    -- with nothing typed, leaves the earlier change as the one '.' repeats.
+    local resumed = new == 'i' and old:sub(1, 3) == 'niI'
 
     if new == 'i' then
       if dr.entry ~= nil then ins_end(dr.entry) end  -- a session whose leave never came
       dr.entry = ins_begin()
       -- keys false: the CmdAtom that ends this session will name them.
       local keys = false
-      if not dr.atoms then keys = dr_change_keys() end
+      if resumed then
+        keys = 'i'
+      elseif not dr.atoms then
+        keys = dr_change_keys()
+      end
       dr.candidate = { keys = keys, visual = dr.visual or dr_is_visual(old),
-        multi_caret = dr.multi_caret }
+        multi_caret = dr.multi_caret, resumed = resumed }
       dr.pending = {}
       dr.op_start = nil
       dr.visual = false
@@ -4862,8 +4867,13 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       -- carries on after leaving (imap <F5> <Esc>dd), whatever it does next
       -- must find the change already recorded, with the tick it left behind.
       local text, why = ins_end(entry)
-      local multi = dr_multi
-      dr_multi = nil  -- one-shot, replayed or not
+      if candidate.resumed and text == '' then return end  -- nothing typed after the <C-o>
+      -- The fan-out waits for the real leave, never an i_CTRL-O.
+      local multi = nil
+      if new:sub(1, 3) ~= 'niI' then
+        multi = dr_multi
+        dr_multi = nil  -- one-shot, replayed or not
+      end
       local ok, tick = pcall(vim.api.nvim_buf_get_changedtick, entry.buf)
       if not ok then
         dr.change = nil

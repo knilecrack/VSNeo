@@ -106,5 +106,18 @@ keys('j0@a')
 keys('k0.')
 eq(all(), 'ZZ;;|ZZ;', "'.' after a macro repeats its last session (A;)")
 
+-- i_CTRL-O splits the session as Vim's redo does (checked against native
+-- nvim): typed after it, '.' is i plus that text; nothing typed after it,
+-- '.' is still the change before it.
+local function ctrl_o_case(after_text, expected, msg)
+  scene({ 'foo bar', 'foo bar' })
+  keys('cw'); vs_type('XY'); keys('<C-o>zz')
+  if after_text ~= '' then vs_type(after_text) end
+  keys('<Esc>'); keys('j0.')
+  eq(all(), expected, msg)
+end
+ctrl_o_case('Z', 'XYZ bar|Zfoo bar', "i_CTRL-O: '.' repeats what was typed after it, as i")
+ctrl_o_case('', 'XY bar|XY bar', "i_CTRL-O with nothing typed after: '.' repeats the change before it")
+
 vim.fn.jobstop(chan)
 print('cmdatom_dot_tests: ALL OK')

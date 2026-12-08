@@ -2954,6 +2954,13 @@ for lhs, command in pairs({
   ['<leader>f'] = 'Edit.FormatDocument',
   -- nvim's undo tree must not run (see :Undo above); these walk Visual
   -- Studio's history instead. U has no line-undo equivalent: plain undo.
+  -- u and <C-r> are Visual Studio's on the key path, but one can still
+  -- reach nvim: forwarded as part of a mapping prefix (<leader>u...) that
+  -- then never completes - Vim runs the held keys one by one, and its own
+  -- u reverted the mirror to its empty start (a whole file wiped). Mapped,
+  -- that u is one Visual Studio undo, the same as in a macro.
+  ['u'] = 'Edit.Undo',
+  ['<C-r>'] = 'Edit.Redo',
   ['g-'] = 'Edit.Undo',
   ['g+'] = 'Edit.Redo',
   ['U'] = 'Edit.Undo',
@@ -4402,8 +4409,10 @@ statusline.push()
 -- nvim has no "a mapping was added" event, so the table is refreshed on
 -- every SourcePost (a lazy :packadd, a manual :source - debounced, one table
 -- per plugin, not per file), on every BufEnter (buffer-local mappings are
--- per buffer), and through vsneo.keymaps_refresh() for mappings defined
--- interactively on the command line.
+-- per buffer), on lazy.nvim's VeryLazy and LazyLoad (debounced too: LazyVim
+-- requires its keymaps file there, with no SourcePost), and through
+-- vsneo.keymaps_refresh() for mappings defined interactively on the
+-- command line.
 ------------------------------------------------------------------
 
 local function collect_keymaps(mode)
@@ -4518,7 +4527,18 @@ vim.api.nvim_create_autocmd('BufEnter', {
 vim.api.nvim_create_autocmd('User', {
   group = group,
   pattern = { 'VeryLazy', 'LazyLoad' },
-  callback = function() vim.schedule(send_keymaps) end,
+  -- Debounced like SourcePost above: LazyVim fires LazyLoad for dozens of
+  -- plugins around VeryLazy, and each push scans every mapping.
+  callback = function()
+    if keymaps_timer and not keymaps_timer:is_closing() then
+      keymaps_timer:stop()
+      keymaps_timer:close()
+    end
+    keymaps_timer = vim.defer_fn(function()
+      keymaps_timer = nil
+      send_keymaps()
+    end, 300)
+  end,
 })
 
 _G.vsneo.keymaps_refresh = function()

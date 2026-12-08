@@ -1026,8 +1026,16 @@ same priority so they apply in wire order.
   accented Latin early.
 - **Undo ownership.** Two undo stacks is unwinnable. VS's `ITextUndoHistory` is
   authoritative; `u` and `Ctrl+R` are intercepted in `VsNeoKeyProcessor`
-  (normal mode only) and executed against the view's history, never forwarded
-  to nvim. We give up nvim's undo tree to keep undo-a-Roslyn-rename working.
+  (normal mode only) and executed against the view's history. One exception:
+  when the which-key prefix plus the key is a mapping or its start
+  (`<leader>uS`) and nvim still holds the prefix (cached showcmd), the key
+  goes to nvim (`ContinuesMapping`). Because such a key can still land in
+  nvim on its own - the sequence abandoned, Vim running the held keys one
+  by one - the companion maps nvim's `u` and `<C-r>` to Visual Studio's
+  `Edit.Undo`/`Edit.Redo`, so nvim's own undo never runs from a key
+  (`tests/undo_guard_tests.lua`; without that mapping one abandoned
+  `<leader>u` wiped a whole file). We give up nvim's undo tree to keep
+  undo-a-Roslyn-rename working.
   This is load-bearing, not a preference: nvim's undo tree reaches back to the
   mirror's initial *empty* buffer, so a forwarded `u` walks it down to nothing
   and the mirror applies every step into VS - which is how pressing `u` once

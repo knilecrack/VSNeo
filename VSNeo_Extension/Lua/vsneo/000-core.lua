@@ -127,9 +127,10 @@ vim.o.inccommand = ''
 -- steps - and here the animation stalled after the first, leaving nvim's
 -- window one line on per <C-d> while its cursor went half a page: <C-d>
 -- looked like it did not scroll. Visual Studio animates scrolls itself
--- (SmoothScroller). Both plugins read these on every scroll, so setting
--- them here works whenever and however the plugin is set up; LazyVim's VS
--- Code extra turns snacks' scroll off for the same reason.
+-- (SmoothScroller). LazyVim's VS Code extra turns snacks' scroll off for
+-- the same reason. Set here so nothing animates before the rc runs;
+-- 070-visual.lua forces them after it, after plugins load, and against a
+-- later toggle (no_scroll_animation).
 vim.g.snacks_scroll = false
 vim.g.minianimate_disable = true
 

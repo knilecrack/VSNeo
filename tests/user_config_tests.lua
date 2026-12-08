@@ -90,6 +90,8 @@ local lua = start('init', {
     "vim.g.init_required = require('mine').value",
     'vim.o.wrap = true',
     "vim.o.inccommand = 'split'",
+    'vim.g.snacks_scroll = true',
+    'vim.g.minianimate_disable = false',
     "vim.keymap.set('n', 'gd', '<Nop>', { desc = 'mine' })",
     "vim.keymap.set('i', '<CR>', '<CR>x')",
     "vim.keymap.set('i', '<Left>', '<Esc>')",
@@ -130,6 +132,20 @@ expect(lua("return vim.fn.maparg('gd', 'n', false, true).desc") == 'mine',
   "init.lua's gd lost to the companion default")
 expect(lua('return vim.o.wrap') == false, "init.lua's wrap survived the forced options")
 expect(lua('return vim.o.inccommand') == '', "init.lua's inccommand survived the forced options")
+expect(lua('return vim.g.snacks_scroll') == false and lua('return vim.g.minianimate_disable') == true,
+  "init.lua's scroll animation globals survived the forced options")
+-- a toggle mapping flipping a global later, with no event to catch it
+lua('vim.g.minianimate_disable = false; vim.g.snacks_scroll = true; vim.wait(50)')
+expect(lua('return vim.g.snacks_scroll') == false and lua('return vim.g.minianimate_disable') == true,
+  'a live toggle of the scroll animation globals was not put back')
+-- snacks loaded with its scroll on (a custom filter never reads the global):
+-- switched off at the source once lazy.nvim has run its setup
+lua([[package.loaded['snacks.scroll'] = { enabled = true, disable = function()
+    package.loaded['snacks.scroll'].enabled = false end }
+  vim.api.nvim_exec_autocmds('User', { pattern = 'VeryLazy' })
+  vim.wait(50)]])
+expect(lua("return package.loaded['snacks.scroll'].enabled") == false,
+  "snacks' scroll module was not disabled after VeryLazy")
 expect(lua('return vim.env.MYVIMRC'):find('init.lua', 1, true) ~= nil, '$MYVIMRC is not the init file')
 expect(lua("return vim.fn.execute('messages')"):find('are not read while', 1, true) ~= nil,
   'no notice that the rc pair is ignored')

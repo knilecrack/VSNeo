@@ -42,6 +42,33 @@ local function no_window_chrome()
   end
 end
 
+-- Scroll animation plugins move nvim's own window step by step, and Visual
+-- Studio's view follows nvim's topline (see 000-core.lua). Forced like the
+-- options below. snacks reads g:snacks_scroll only in its default
+-- scroll.filter - a config's own filter never asks - and LazyVim's
+-- <leader>uS toggle reads the module's own state, so once the module is
+-- loaded it is switched off at the source as well.
+local function no_scroll_animation()
+  if vim.g.snacks_scroll ~= false then vim.g.snacks_scroll = false end
+  if vim.g.minianimate_disable ~= true then vim.g.minianimate_disable = true end
+  local scroll = package.loaded['snacks.scroll']
+  if type(scroll) == 'table' and scroll.enabled and type(scroll.disable) == 'function' then
+    pcall(scroll.disable)
+  end
+end
+
+-- A toggle mapping flips the globals with no event to catch it (LazyVim's
+-- mini.animate extra maps <leader>ua to one): a watcher on g: puts them
+-- back, scheduled - a watcher must not write the key it is watching.
+_G.VSNeoNoScrollAnimation = function() vim.schedule(no_scroll_animation) end
+vim.cmd([[
+  function! VSNeoNoScrollAnimationWatch(dict, key, change) abort
+    call v:lua.VSNeoNoScrollAnimation()
+  endfunction
+  call dictwatcheradd(g:, 'snacks_scroll', 'VSNeoNoScrollAnimationWatch')
+  call dictwatcheradd(g:, 'minianimate_disable', 'VSNeoNoScrollAnimationWatch')
+]])
+
 local function reassert_forced()
   -- Set before the OptionSet below existed (the rc), or with :noautocmd.
   if vim.o.cmdheight ~= 0 then
@@ -67,6 +94,7 @@ local function reassert_forced()
   vim.opt.shortmess:append('A')
   vim.wo.foldmethod = 'manual'
   vim.wo.foldlevel = 99
+  no_scroll_animation()
 end
 reassert_forced()
 vim.api.nvim_create_autocmd('SourcePost', {
@@ -90,6 +118,11 @@ vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinNew', 'User' }, {
   callback = function(args)
     if args.event ~= 'User' or args.match == 'VeryLazy' or args.match == 'LazyLoad' then
       vim.schedule(no_window_chrome)
+    end
+    -- snacks' scroll enables itself in its setup, which lazy.nvim runs
+    -- there; switched off once that has happened.
+    if args.event == 'User' and (args.match == 'VeryLazy' or args.match == 'LazyLoad') then
+      vim.schedule(no_scroll_animation)
     end
   end,
 })

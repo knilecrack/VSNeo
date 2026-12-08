@@ -115,7 +115,9 @@ internal sealed partial class ViewportSynchronizer
     /// echo ring - Visual Studio never sent those values - so without this
     /// window they apply as full scrolls and yank the view back, one line per
     /// queued report. Genuine nvim scrolls inside the window (zz right after
-    /// the jump) are dropped too; that is rare and self-corrects on the next
+    /// the jump) are dropped too; that is rare - armed only by the opt-in
+    /// half-screen jump (vsneo_edge_jump), never by one-line edge steps,
+    /// which fire on nearly every held j - and self-corrects on the next
     /// layout.
     /// </summary>
     private int _edgeJumpGuardUntil;

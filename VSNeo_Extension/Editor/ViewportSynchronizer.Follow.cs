@@ -30,10 +30,11 @@ internal sealed partial class ViewportSynchronizer
     /// the cursor now sits at the configured offset from that edge. That
     /// excludes &lt;C-e&gt;/&lt;C-y&gt;, which leave the cursor mid-window.
     /// Padding is checked against laid-out lines. If it is already satisfied,
-    /// the view stays; otherwise Visual Studio positions the cursor line at
-    /// the padded edge (or centres it when scrolloff is zero). Either way
-    /// nvim hears the resulting topline at once, since the layout capture is
-    /// starved while a key repeats.
+    /// the view stays; otherwise the cursor line goes to the padded edge -
+    /// gliding when smooth scrolling is on, else instantly - or, with the
+    /// opt-in vsneo_edge_jump and scrolloff zero, to the centre. An instant
+    /// move tells nvim the resulting topline at once, since the layout
+    /// capture is starved while a key repeats; a glide's landing is captured.
     /// </summary>
     private bool HandleFollowScroll(IWpfTextView view, ITextViewLineCollection? lines,
                                     int nvimTop, int previousNvimTop)
@@ -88,27 +89,65 @@ internal sealed partial class ViewportSynchronizer
             return false;
         }
 
+        // Centred only for the opt-in edge jump; otherwise the cursor line
+        // lands at the padded edge, one line per j/k as in Vim.
+        bool centre = padding == 0 && session.State.EdgeJump;
+        bool below = step > 0;
+        bool gliding = SmoothScroller.IsAnimating(view);
         int currentTop = lines.FirstVisibleLine.Start.GetContainingLine().LineNumber;
         var cursorPoint = snapshot.GetLineFromLineNumber(cursor).Start;
-        var cursorLine = lines.GetTextViewLineContainingBufferPosition(cursorPoint);
-        int required = RequiredScrollPadding(view, cursor, padding, step > 0);
-        if (HasScrollPadding(view, lines, cursorLine, required, step > 0))
+        int required = RequiredScrollPadding(view, cursor, padding, below);
+
+        // Mid-glide the laid-out lines are a waypoint: the padding always
+        // looks missing there, so only the glide's target is checked.
+        if (!gliding && HasScrollPadding(view, lines,
+                lines.GetTextViewLineContainingBufferPosition(cursorPoint), required, below))
         {
             Infrastructure.Log.Key("scroll: nvim top " + nvimTop + " follows cursor " + cursor
                 + ", padding satisfied - view stays at " + currentTop);
-            SendAmplifiedTopline(view, currentTop);
+            SendToplineIfNew(view, currentTop, nvimTop);
             return true;
         }
 
-        SmoothScroller.For(view).Cancel();
+        // This report runs before the caret update of the same push, so the
+        // edge step is taken here: a glide (Neovide) that a held key keeps
+        // retargeting, velocity kept. Its landing reaches nvim through the
+        // layout capture, which skips the frames in between.
+        if (!centre)
+        {
+            int edgeLine = below
+                ? Math.Min(snapshot.LineCount - 1, cursor + required)
+                : Math.Max(0, cursor - required);
+            if (SmoothScroller.For(view).GlideToShow(edgeLine, below))
+            {
+                Volatile.Write(ref _captureStale, 1);
+                Infrastructure.Log.Key("scroll: nvim top " + nvimTop + " follows cursor " + cursor
+                    + " - gliding to show line " + edgeLine);
+                return true;
+            }
+        }
+
+        if (gliding)
+        {
+            return true;   // a glide that cannot be retargeted: let it land
+        }
+
         Volatile.Write(ref _captureStale, 1);
-        Volatile.Write(ref _edgeJumpGuardUntil, unchecked(Environment.TickCount + EdgeJumpGuardMs));
-        double offset = padding == 0
-            ? Math.Max(0, (view.ViewportHeight - view.LineHeight) / 2)
-            : step > 0
-                ? Math.Max(0, view.ViewportHeight - (required + 1) * view.LineHeight)
-                : required * view.LineHeight;
-        view.DisplayTextLineContainingBufferPosition(cursorPoint, offset, ViewRelativePosition.Top);
+        if (centre)
+        {
+            // Only the half-screen jump leaves nvim's one-line reports
+            // stale behind it; a one-line move matches nvim's own window.
+            Volatile.Write(ref _edgeJumpGuardUntil, unchecked(Environment.TickCount + EdgeJumpGuardMs));
+            view.DisplayTextLineContainingBufferPosition(cursorPoint,
+                Math.Max(0, (view.ViewportHeight - view.LineHeight) / 2), ViewRelativePosition.Top);
+        }
+        else
+        {
+            // Measured from the line's real edge: a CodeLens strip makes a
+            // member line taller than LineHeight.
+            view.DisplayTextLineContainingBufferPosition(cursorPoint, required * view.LineHeight,
+                below ? ViewRelativePosition.Bottom : ViewRelativePosition.Top);
+        }
 
         var after = view.TextViewLines;
         int newTop = after != null && after.Count > 0
@@ -116,8 +155,21 @@ internal sealed partial class ViewportSynchronizer
             : currentTop;
         Infrastructure.Log.Key("scroll: nvim top " + nvimTop + " follows cursor " + cursor
             + " - padding restored, view top " + currentTop + " -> " + newTop);
-        SendAmplifiedTopline(view, newTop);
+        SendToplineIfNew(view, newTop, nvimTop);
         return true;
+    }
+
+    /// <summary>
+    /// SendAmplifiedTopline, unless nvim already has that topline: set_topline
+    /// then changes nothing, no WinScrolled echo comes back, and the recorded
+    /// echo stayed behind to swallow a later genuine scroll to that line.
+    /// </summary>
+    private void SendToplineIfNew(IWpfTextView view, int topLine, int nvimTop)
+    {
+        if (topLine != nvimTop)
+        {
+            SendAmplifiedTopline(view, topLine);
+        }
     }
 
     private int RequiredScrollPadding(IWpfTextView view, int cursor, int padding, bool below)
@@ -218,7 +270,9 @@ internal sealed partial class ViewportSynchronizer
 
     /// <summary>
     /// Turns nvim's one-line edge scroll into a half-screen jump and returns
-    /// whether it did. Recognising the case: the window moved by a line or
+    /// whether it did. Opt-in (vim.g.vsneo_edge_jump, scrolloff 0 only): it
+    /// was the default while per-line follow-scrolls still bounced, and
+    /// HandleFollowScroll fixed that at the root. Recognising the case: the window moved by a line or
     /// two (anything bigger is zz, &lt;C-d&gt; or a jump, applied exactly) and
     /// the cursor sits at the window edge in the scroll direction. The last
     /// condition is what excludes &lt;C-e&gt;/&lt;C-y&gt;, which scroll one line
@@ -245,7 +299,7 @@ internal sealed partial class ViewportSynchronizer
         }
 
         var session = VSNeo_ExtensionPackage.Session;
-        if (session == null || session.State.Scrolloff > 0)
+        if (session == null || session.State.Scrolloff > 0 || !session.State.EdgeJump)
         {
             return false;
         }

@@ -3600,14 +3600,20 @@ vim.api.nvim_create_autocmd('SourcePost', {
 --
 -- ViewportSynchronizer needs the effective window-local value to recognize
 -- follow-scrolls and reproduce the padding with Visual Studio's laid-out lines.
+-- The second value is vim.g.vsneo_edge_jump: with scrolloff 0, j/k off the
+-- window edge jumps half a screen instead of scrolling one line (opt-in).
 ------------------------------------------------------------------
 
 local last_scrolloff
 local function send_scrolloff()
   local value = math.max(0, vim.wo.scrolloff)
-  if value == last_scrolloff then return end
-  last_scrolloff = value
-  vim.rpcnotify(chan, 'vsneo_scrolloff', value)
+  -- 0 is truthy in Lua: `let g:vsneo_edge_jump = 0` must stay off.
+  local v = vim.g.vsneo_edge_jump
+  local edge_jump = (v == true or v == 1) and 1 or 0
+  local key = value .. ':' .. edge_jump
+  if key == last_scrolloff then return end
+  last_scrolloff = key
+  vim.rpcnotify(chan, 'vsneo_scrolloff', value, edge_jump)
 end
 
 send_scrolloff()
@@ -3690,6 +3696,9 @@ vim.api.nvim_create_autocmd('SourcePost', {
 --   vim.g.vsneo_scroll_animation_length       seconds, 0 = instant (0.3)
 --   vim.g.vsneo_scroll_animation_far_lines    past one screen, only this many
 --                                             lines at the end animate (1)
+--   vim.g.vsneo_scroll_edge_animation_length  j/k past the window edge: the
+--                                             glide per step, a held key
+--                                             retargets it; 0 = instant (0.1)
 -- Jump beacon (beacon.nvim): a fading bar at the cursor after a big jump
 -- and when a document gains focus:
 --   vim.g.vsneo_beacon                        on/off (true)
@@ -4013,7 +4022,8 @@ local function send_cursor_animation()
     math.max(1, math.floor(tonumber(opt('beacon_min_jump')) or 10)),
     math.max(1, math.floor(tonumber(opt('beacon_width')) or 40)),
     math.max(0, milli(opt('beacon_duration'), 0.4)),
-    reduce_effects())
+    reduce_effects(),
+    quiet and 0 or math.max(0, milli(opt('scroll_edge_animation_length'), 0.1)))
 end
 
 send_cursor_animation()
@@ -5220,4 +5230,4 @@ end
 
 -- The extension checks this after nvim_exec_lua: bump it together with
 -- Nvim/NvimProtocol.cs when the rpcnotify/rpcrequest contract changes.
-return 4
+return 5

@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Text.Editor;
+using Microsoft.VisualStudio.Text.Formatting;
 using VSNeo_Extension.Infrastructure;
 using VSNeo_Extension.Nvim;
 
@@ -313,6 +314,12 @@ internal sealed partial class CursorSynchronizer
             // so Ctrl+V left the view in box mode with no way back out, and the
             // editor stayed that way for good. The selection has to be reconciled
             // on every update, whether or not the caret moved.
+            // The step is nvim's: in visual mode the caret sits at the
+            // selection's end (linewise V: the next line's start), not on
+            // nvim's previous cursor line.
+            int toLine = target.GetContainingLine().LineNumber;
+            int fromLine = _lastAppliedLine;
+            _lastAppliedLine = toLine;
             if (view.Caret.Position.BufferPosition != target)
             {
                 view.Caret.MoveTo(target);
@@ -321,7 +328,10 @@ internal sealed partial class CursorSynchronizer
                 // nvim's window, which always contains nvim's cursor, and
                 // an instant EnsureVisible mid-flight would yank the view
                 // to the caret and then back into the animation.
-                if (!SmoothScroller.IsAnimating(view))
+                // An edge step glides (and retargets a running glide), so
+                // it runs either way; EnsureVisible only at rest.
+                if ((fromLine < 0 || !KeepScrollPadding(view, fromLine, toLine))
+                    && !SmoothScroller.IsAnimating(view))
                 {
                     view.Caret.EnsureVisible();
                 }
@@ -478,5 +488,94 @@ internal sealed partial class CursorSynchronizer
         _samples = 0;
         _totalMs = 0;
         _maxMs = 0;
+    }
+
+    /// <summary>
+    /// The caret's half of a j/k step past the window edge, 'scrolloff'
+    /// padding included; true when a glide took it (no EnsureVisible then).
+    ///
+    /// nvim's scroll report of the same push runs first, and when nvim
+    /// scrolled, ViewportSynchronizer.HandleFollowScroll has already taken
+    /// the step (or started the glide) - this then finds the padding on
+    /// screen, or retargets the running glide. It does the step itself
+    /// when nvim did not scroll: CodeLens makes the view hold fewer lines
+    /// than nvim's window, and EnsureVisible alone stopped the caret at the
+    /// bare edge with no padding.
+    ///
+    /// With smooth scrolling on the move glides (Neovide); otherwise it is
+    /// one instant layout. Single steps only - a jump is nvim's to position
+    /// - and never onto a line inside a collapsed region, which has no row
+    /// of its own. UI thread.
+    /// </summary>
+    private static bool KeepScrollPadding(IWpfTextView view, int fromLine, int toLine)
+    {
+        int step = toLine - fromLine;
+        if (step == 0 || step < -2 || step > 2 || view.LineHeight <= 0)
+        {
+            return false;
+        }
+
+        // Right after a remote edit (yyp, the drain's ReapplyAfterEdit) the
+        // view has not laid out the new snapshot yet, and asking the old
+        // line collection about a new-snapshot point throws. EnsureVisible
+        // copes; the follow-scroll repairs any padding.
+        var lines = view.TextViewLines;
+        var snapshot = view.TextSnapshot;
+        if (lines == null || lines.Count == 0 || view.InLayout
+            || lines.FormattedSpan.Snapshot != snapshot)
+        {
+            return false;
+        }
+
+        // Rows that actually fit, not ViewportHeight / LineHeight: CodeLens
+        // strips and wrapped lines make them fewer, and a padding of half
+        // the computed height parked the caret off centre, jumping the view
+        // on every change of direction under scrolloff=999.
+        int rows = 0;
+        foreach (var l in lines)
+        {
+            if (l.VisibilityState == VisibilityState.FullyVisible)
+            {
+                rows++;
+            }
+        }
+
+        int padding = Math.Min(VSNeo_ExtensionPackage.Session?.State.Scrolloff ?? 0,
+                               Math.Max(0, (rows - 1) / 2));
+        int edgeLine = step > 0
+            ? Math.Min(snapshot.LineCount - 1, toLine + padding)
+            : Math.Max(0, toLine - padding);
+
+        var edge = snapshot.GetLineFromLineNumber(edgeLine).Start;
+        if (view.BufferGraph.MapUpToSnapshot(
+                edge, Microsoft.VisualStudio.Text.PointTrackingMode.Positive,
+                Microsoft.VisualStudio.Text.PositionAffinity.Successor, view.VisualSnapshot) == null)
+        {
+            return false;   // hidden in a collapsed region
+        }
+
+        var scroller = SmoothScroller.For(view);
+        bool gliding = SmoothScroller.IsAnimating(view);
+        var edgeView = lines.GetTextViewLineContainingBufferPosition(edge);
+        if (!gliding && edgeView != null && edgeView.VisibilityState == VisibilityState.FullyVisible)
+        {
+            return false;   // already on screen: nothing to scroll
+        }
+
+        if (scroller.GlideToShow(edgeLine, step > 0))
+        {
+            return true;
+        }
+
+        if (gliding)
+        {
+            return false;   // a glide we cannot retarget: leave it to land
+        }
+
+        // Instant: the vertical move is done, and false lets EnsureVisible
+        // still bring a long line's caret column into view horizontally.
+        view.DisplayTextLineContainingBufferPosition(
+            edge, 0.0, step > 0 ? ViewRelativePosition.Bottom : ViewRelativePosition.Top);
+        return false;
     }
 }

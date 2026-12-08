@@ -150,12 +150,17 @@ Neovide's cursor animation: the cursor smears from where it was to where it is.
 ## Smooth scrolling
 
 For scrolls nvim asks for (`<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `zz`, `zt`,
-`zb`, `<C-e>`, `<C-y>`, far jumps). Mouse-wheel scrolling stays Visual Studio's.
+`zb`, `<C-e>`, `<C-y>`, far jumps), and for `j`/`k` past the window edge,
+which glides with its own, shorter length: a held key retargets the glide
+on every repeat, and the view trails the cursor by about half the length.
+Mouse-wheel scrolling stays Visual Studio's.
 
 | Option | Default | |
 |---|---|---|
 | `vim.g.vsneo_scroll_animation_length` | `0.3` | Seconds. `0` = instant. |
+| `vim.g.vsneo_scroll_edge_animation_length` | `0.1` | Seconds, for `j`/`k` past the window edge. `0` = instant one-line steps. Independent of the length above. Much past `0.15` and a held key outruns the view. |
 | `vim.g.vsneo_scroll_animation_far_lines` | `1` | Past one screen, only the last N lines animate, so `G` in a long file is not a slow ride. |
+| `vim.g.vsneo_edge_jump` | `false` | `true`: with `scrolloff` 0, `j`/`k` past the window edge jumps half a screen instead of scrolling one line. Read at startup and on `:source`. |
 
 ## Jump beacon
 

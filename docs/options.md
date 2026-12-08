@@ -481,7 +481,7 @@ completion plugins map exactly these, and Enter and Tab would stop reaching
 IntelliSense: what a plugin's `setup()` maps, or lazy.nvim's `keys` on its
 behalf, is not claimed. `:Sethandler <CR> i:vim` claims one regardless.
 
-VSNeo unbinds Ctrl+E, D, U, B, Y, R, W, O, I, N and P from Visual Studio at
+VSNeo unbinds Ctrl+E, D, U, B, Y, R, W, O, I, N, P and L from Visual Studio at
 every startup so Vim can have them, and a binding you add back in Tools >
 Options > Keyboard is removed again at the next one. An `ide` rule for one of
 those keys therefore reaches a Visual Studio with nothing bound to it and does

@@ -113,7 +113,8 @@ internal sealed partial class VsNeoKeyProcessor
         // The edit lands in nvim through the mirror like any VS-side change.
         // Not while an overlay reads keys: u is then a jump label or a
         // pattern character, and nvim's prompt is waiting for it.
-        if (!session.State.OverlayActive && InsertKeyDecision.ShouldUndoText(mode, args.Text))
+        if (!session.State.OverlayActive && InsertKeyDecision.ShouldUndoText(mode, args.Text)
+            && !ContinuesMapping(session, mode, "u"))
         {
             Log.Key("  -> undo (VS-side)");
             ResetWhichKey();

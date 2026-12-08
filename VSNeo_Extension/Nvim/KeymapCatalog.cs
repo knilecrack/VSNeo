@@ -77,6 +77,48 @@ internal sealed class KeymapCatalog
         return false;
     }
 
+    /// <summary>
+    /// True when <paramref name="keys"/> is a whole mapping lhs, or the start
+    /// of one. The key path asks it before taking u or &lt;C-r&gt; as Visual
+    /// Studio's undo: after &lt;leader&gt;, a u that continues a mapping
+    /// (&lt;leader&gt;uS) is that mapping's key, not an undo. A scan, no I/O.
+    /// </summary>
+    public bool IsKeymapOrPrefix(VimMode mode, string keys)
+    {
+        if (keys.Length == 0)
+        {
+            return false;
+        }
+
+        Table table = TableFor(mode);
+        for (int m = 0; m < table.Tokens.Length; m++)
+        {
+            if (MatchesFrom(keys, table.Tokens[m]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Every token of <paramref name="keys"/> matches the lhs from its start (equal or shorter).</summary>
+    private static bool MatchesFrom(string keys, string[] tokens)
+    {
+        int t = 0, i = 0;
+        while (i < keys.Length)
+        {
+            if (t >= tokens.Length || !MatchToken(keys, ref i, tokens[t]))
+            {
+                return false;
+            }
+
+            t++;
+        }
+
+        return true;
+    }
+
     /// <summary>Replaces one mode's table wholesale. Called on the RPC read thread.</summary>
     public void Replace(VimMode mode, IReadOnlyList<KeymapEntry> entries)
     {

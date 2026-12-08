@@ -57,6 +57,24 @@ public class KeymapCatalogTests
     }
 
     [Fact]
+    public void Keymap_or_prefix_covers_whole_mappings_and_their_starts()
+    {
+        var catalog = new KeymapCatalog();
+        catalog.Replace(VimMode.Normal, new[] { Entry("<Space>uS"), Entry("<Space>mi"), Entry("<C-w>r") });
+
+        // <leader>u: u continues a mapping, so it is not Visual Studio's undo
+        Assert.True(catalog.IsKeymapOrPrefix(VimMode.Normal, "<Space>u"));
+        Assert.True(catalog.IsKeymapOrPrefix(VimMode.Normal, "<Space>uS"));   // the whole lhs
+        Assert.True(catalog.IsKeymapOrPrefix(VimMode.Normal, "<C-w><C-r>") == false);
+        Assert.True(catalog.IsKeymapOrPrefix(VimMode.Normal, "<C-w>r"));
+        // nothing continues <leader>x, and a lone u is no prefix of anything here
+        Assert.False(catalog.IsKeymapOrPrefix(VimMode.Normal, "<Space>x"));
+        Assert.False(catalog.IsKeymapOrPrefix(VimMode.Normal, "u"));
+        Assert.False(catalog.IsKeymapOrPrefix(VimMode.Normal, "<Space>uSx"));  // past the end
+        Assert.False(catalog.IsKeymapOrPrefix(VimMode.Normal, string.Empty));
+    }
+
+    [Fact]
     public void Space_prefix_matches_both_spellings()
     {
         var catalog = new KeymapCatalog();

@@ -221,6 +221,9 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
                 || nCmdID == (uint)VSConstants.VSStd97CmdID.MultiLevelUndo
                 || nCmdID == (uint)VSConstants.VSStd97CmdID.MultiLevelRedo))
         {
+            // Held until the dispatcher is idle: the broker reports the
+            // restored carets after the command returns (seen in the log:
+            // vs_carets 30 ms after Exec VSStd97.Undo).
             CursorSynchronizer.TextDrivenDepth++;
             try
             {
@@ -228,7 +231,11 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
             }
             finally
             {
-                CursorSynchronizer.TextDrivenDepth--;
+#pragma warning disable VSTHRD001, VSTHRD110
+                _view.VisualElement.Dispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.ContextIdle,
+                    new Action(() => CursorSynchronizer.TextDrivenDepth--));
+#pragma warning restore VSTHRD001, VSTHRD110
             }
         }
 

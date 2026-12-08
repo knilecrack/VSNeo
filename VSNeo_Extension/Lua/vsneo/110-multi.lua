@@ -246,9 +246,9 @@ end
   -- it happens and IntelliSense works - nvim's own block insert copies the
   -- text to the other lines only at <Esc>, and the text typed here never
   -- reaches nvim as keys at all. Vim's rules for the lines: I skips lines that
-  -- end before the block; A appends after the block, padding short lines with
+  -- end left of the block's left edge; A appends after the block, padding short lines with
   -- spaces, or at every line's end after $; c deletes the block and inserts
-  -- in its place, skipping short lines.
+  -- in its place, skipping the same short lines as I.
   function _G.vsneo.block_carets(key)
     local v, c = vim.fn.getpos('v'), vim.fn.getcurpos()
     local to_eol = c[5] == vim.v.maxcol
@@ -276,6 +276,10 @@ end
     for lnum = first_line, last_line do
       local line = vim.fn.getline(lnum)
       local first, after, width = block_span(line, left, right)
+      -- A line ending right where the block starts (an empty line under a
+      -- column-1 block included) still takes I's and c's text, at its end:
+      -- Vim skips only lines that end further left.
+      if first == nil and key ~= 'A' and width >= left - 1 then first, after = #line, #line end
       local row = lnum - 1
       if key == 'c' then
         deleted[#deleted + 1] = first and line:sub(first + 1, to_eol and #line or after) or ''
@@ -438,15 +442,22 @@ end
   })
 
   -- Restored a tick after InsertLeave: nvim's <Esc> moves its cursors one
-  -- column left after the autocmd, and would move these as well.
-  local function mc_restore(buf)
+  -- column left after the autocmd, and would move these as well. An
+  -- i_CTRL-O excursion fires InsertLeave too, but its cursor stays put:
+  -- shifted there, the carets re-sent on the way back came one column left.
+  local mc_excursion = false
+  local function mc_note_excursion() mc_excursion = true end
+  _G.vsneo.mc_note_excursion = mc_note_excursion   -- tests
+  vim.api.nvim_create_autocmd('ModeChanged', { group = group, pattern = 'i:niI', callback = mc_note_excursion })
+
+  local function mc_restore(buf, shift)
     local ns = mc_ns()
     if ns and vim.api.nvim_buf_is_valid(buf) then
       for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, mc_keep_ns, 0, -1, {})) do
         -- One character left, as <Esc> moves: the start byte of the
         -- character before the mark, never the middle of a multibyte one.
         local col = m[3]
-        if col > 0 then
+        if shift and col > 0 then
           local line = vim.api.nvim_buf_get_lines(buf, m[2], m[2] + 1, false)[1] or ''
           col = col - 1
           col = col + vim.str_utf_start(line, col + 1)
@@ -463,9 +474,14 @@ end
     callback = function()
       carets_from_vsneo = false
       local buf = mc_restore_buf
-      if buf == nil then return end
       mc_restore_buf = nil
-      vim.schedule(function() mc_restore(buf) end)
+      -- Scheduled, so the i:niI ModeChanged right behind this has run; the
+      -- flag is consumed either way, never left for the next <Esc>.
+      vim.schedule(function()
+        local shift = not mc_excursion
+        mc_excursion = false
+        if buf ~= nil then mc_restore(buf, shift) end
+      end)
     end,
   })
 

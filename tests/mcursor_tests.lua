@@ -52,6 +52,29 @@ local back = {}
 for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {})) do back[#back + 1] = m[2] .. ':' .. m[3] end
 t.eq(table.concat(back, ','), '0:2,2:2', 'cursors restored on the last typed character')
 
+-- i_CTRL-O also fires InsertLeave, but the cursor does not move left: the
+-- cursors come back where the typing left them
+scene({ 'ab', 'ab', 'ab' }, { 2, 1 }, { { 0, 1 }, { 2, 1 } })
+enter()
+vsneo.mc_begin_insert()
+for _, row in ipairs({ 2, 1, 0 }) do vim.api.nvim_buf_set_text(0, row, 1, row, 1, { 'XY' }) end
+vim.api.nvim_get_mode = get_mode
+vim.api.nvim_exec_autocmds('InsertLeave', {})
+vsneo.mc_note_excursion()   -- the i:niI ModeChanged right behind it
+vim.wait(20)
+back = {}
+for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {})) do back[#back + 1] = m[2] .. ':' .. m[3] end
+t.eq(table.concat(back, ','), '0:3,2:3', 'i_CTRL-O: cursors restored unshifted')
+-- and the next real <Esc> shifts again: the flag was consumed
+scene({ 'ab', 'ab' }, { 1, 1 }, { { 1, 1 } })
+enter()
+vsneo.mc_begin_insert()
+for _, row in ipairs({ 1, 0 }) do vim.api.nvim_buf_set_text(0, row, 1, row, 1, { 'XY' }) end
+leave()
+back = {}
+for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {})) do back[#back + 1] = m[2] .. ':' .. m[3] end
+t.eq(table.concat(back, ','), '1:2', 'the next <Esc> shifts again')
+
 -- a cursor on the primary's own spot collapses into it; none left: no session
 scene({ 'ab' }, { 1, 1 }, { { 0, 1 } })
 enter()

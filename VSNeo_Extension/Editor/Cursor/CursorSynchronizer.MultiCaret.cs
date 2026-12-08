@@ -37,6 +37,7 @@ internal sealed partial class CursorSynchronizer
     // Typed text held while carets nvim is about to ask for are not placed yet
     // (see TryHoldTyping). UI thread only.
     private string _heldText = string.Empty;
+    private IWpfTextView? _heldView;     // the view the held text was typed in, never another
     private System.Windows.Threading.DispatcherTimer? _heldFlush;
 
     // Visual Studio made the carets and nvim was asked into insert: they are
@@ -87,6 +88,7 @@ internal sealed partial class CursorSynchronizer
     internal void ArmMultiCarets(int primary, int[] flat, int validThrough)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        using var perf = Perf.Time("CursorSynchronizer.ArmMultiCarets");
 
         _multiCaretPending = flat;
         _multiCaretPrimary = primary;
@@ -365,6 +367,14 @@ internal sealed partial class CursorSynchronizer
         _multiCaretStarting = false;
         _multiCaretLive = false;
         _caretWord = null;
+        // Held text belongs to this view: typed into the next one, it would
+        // be saved there.
+        if (ReferenceEquals(_heldView, view))
+        {
+            _heldFlush?.Stop();
+            _heldText = string.Empty;
+            _heldView = null;
+        }
     }
 
     private void PlaceMultiCarets(IWpfTextView view)
@@ -481,12 +491,16 @@ internal sealed partial class CursorSynchronizer
             return false;
         }
 
-        if (_multiCaretPending == null && !MCursorAdornment.HasCursors(view))
+        // Once a letter is held, every later one is too, or it would land
+        // ahead of the held ones (the cursors' push can clear HasCursors
+        // with no request following it).
+        if (_heldText.Length == 0 && _multiCaretPending == null && !MCursorAdornment.HasCursors(view))
         {
             return false;
         }
 
         _heldText += text;
+        _heldView = view;
         if (_heldFlush == null)
         {
             _heldFlush = new System.Windows.Threading.DispatcherTimer(
@@ -503,11 +517,15 @@ internal sealed partial class CursorSynchronizer
     private void FlushHeldTyping(IWpfTextView? view)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        using var perf = Perf.Time("CursorSynchronizer.FlushHeldTyping");
 
         _heldFlush?.Stop();
         string text = _heldText;
+        var heldView = _heldView;
         _heldText = string.Empty;
-        if (text.Length == 0 || view == null || view.IsClosed)
+        _heldView = null;
+        // Only into the view it was typed in: focus moved on means dropped.
+        if (text.Length == 0 || view == null || view.IsClosed || !ReferenceEquals(view, heldView))
         {
             return;
         }
@@ -518,6 +536,9 @@ internal sealed partial class CursorSynchronizer
             var selections = broker != null
                 ? new List<Selection>(broker.AllSelections)
                 : new List<Selection> { new Selection(view.Caret.Position.BufferPosition) };
+            // Matched by index: after the edit the broker's primary lives on
+            // the new snapshot, and Selection equality includes the snapshot.
+            int primaryIndex = broker != null ? selections.IndexOf(broker.PrimarySelection) : 0;
             var before = view.TextSnapshot;
             ITextSnapshot after;
             using (var edit = view.TextBuffer.CreateEdit())
@@ -534,27 +555,34 @@ internal sealed partial class CursorSynchronizer
             if (broker != null && selections.Count > 1)
             {
                 var moved = new List<Selection>(selections.Count);
-                Selection? primary = null;
                 foreach (var selection in selections)
                 {
                     var point = selection.Extent.SnapshotSpan.End.TranslateTo(after, PointTrackingMode.Positive);
-                    var caret = new Selection(point);
-                    moved.Add(caret);
-                    if (selection.Equals(broker.PrimarySelection))
-                    {
-                        primary = caret;
-                    }
+                    moved.Add(new Selection(point));
                 }
 
                 _placingMultiCarets = true;
                 try
-                { broker.SetSelectionRange(moved, primary ?? moved[0]); }
+                { broker.SetSelectionRange(moved, moved[primaryIndex >= 0 ? primaryIndex : 0]); }
                 finally { _placingMultiCarets = false; }
             }
         }
         catch (Exception ex)
         {
             Log.Write("held typing failed", ex);
+        }
+    }
+
+    /// <summary>
+    /// UI thread, before a key leaves insert-mode typing for nvim (Escape, an
+    /// insert mapping, i_CTRL-O): held letters were typed first, so they land
+    /// first - inside the insert, its capture and its undo group.
+    /// </summary>
+    private void FlushHeldTypingBeforeKey(IWpfTextView view)
+    {
+        if (_heldText.Length > 0)
+        {
+            FlushHeldTyping(view);
         }
     }
 

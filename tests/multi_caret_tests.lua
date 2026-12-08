@@ -85,17 +85,20 @@ local function block(lines, keys)
 end
 
 local short = { 'abcdef', 'ab', 'abcdefgh' }
--- columns 3-4 (c, d) on lines 1-3; line 2 ends before the block
+-- columns 3-4 (c, d) on lines 1-3; line 2 ends right at the block's edge
 local r, mode = block(short, '0ll<C-v>jjlI')
-t.eq(r, '0:0,2,2,0,2,2,2,0', 'I: the block start, short lines skipped')
+t.eq(r, '0:0,2,2,0,1,2,2,0,2,2,2,0', 'I: the block start, a line ending at its edge included')
 t.eq(mode, 'i', 'I: insert mode for the session')
 t.eq(block(short, '0ll<C-v>jjlA'), '0:0,4,4,0,1,2,2,2,2,4,4,0', 'A: after the block, short lines padded')
-t.eq(block(short, '0ll<C-v>jjlc'), '0:0,2,4,-1,2,2,4,-1', 'c: the block deleted, short lines skipped')
+t.eq(block(short, '0ll<C-v>jjlc'), '0:0,2,4,-1,1,2,2,-1,2,2,4,-1', 'c: the block deleted, a line ending at its edge included')
+-- a line ending further left is skipped by both, as in Vim
+t.eq(block({ 'abcdef', 'a', 'abcdefgh' }, '0ll<C-v>jjlI'), '0:0,2,2,0,2,2,2,0', 'I: shorter lines skipped')
+t.eq(block({ 'abcdef', 'a', 'abcdefgh' }, '0ll<C-v>jjlc'), '0:0,2,4,-1,2,2,4,-1', 'c: shorter lines skipped')
 t.eq(block(short, '0ll<C-v>jj$A'), '0:0,6,6,0,1,2,2,0,2,8,8,0', 'A after $: every line end')
-t.eq(block(short, '0ll<C-v>jj$c'), '0:0,2,6,-1,2,2,8,-1', 'c after $: to every line end')
+t.eq(block(short, '0ll<C-v>jj$c'), '0:0,2,6,-1,1,2,2,-1,2,2,8,-1', 'c after $: to every line end')
 
 -- the block drawn leftwards and upwards is the same block
-t.eq(block(short, 'jj0lll<C-v>kkhI'), '0:0,2,2,0,2,2,2,0', 'I: a block drawn from its bottom right')
+t.eq(block(short, 'jj0lll<C-v>kkhI'), '0:0,2,2,0,1,2,2,0,2,2,2,0', 'I: a block drawn from its bottom right')
 
 -- columns are display columns: a 2-byte character, a tab
 t.eq(block({ 'héllo', 'abcde' }, '0l<C-v>jc'), '0:0,1,3,-1,1,1,2,-1', 'c: multibyte cells in bytes')
@@ -103,7 +106,7 @@ vim.bo.tabstop = 8
 t.eq(block({ '\tx', '12345678y' }, '0l<C-v>jI'), '0:0,1,1,0,1,8,8,0', 'I: display columns past a tab (x is byte 1, column 9)')
 
 -- a corner on an empty line: no character there, not a crash
-t.eq(block({ '', 'ab' }, '<C-v>jI'), '0:1,0,0,0', 'I: a block from an empty line')
+t.eq(block({ '', 'ab' }, '<C-v>jI'), '0:0,0,0,0,1,0,0,0', 'I: a block from an empty line')
 
 -- c writes the deleted block where Vim's block delete would
 -- 'clipboard' off: the companion's unnamedplus would write the real clipboard
@@ -126,7 +129,7 @@ t.eq(block({ 'abcdef' }, '0vlc'), nil, 'charwise c stays native')
 t.eq(vim.api.nvim_buf_get_lines(0, 0, -1, false)[1], 'cdef', 'charwise c deleted natively')
 
 -- a block ending on an empty line, and A from one
-t.eq(block({ 'abc', 'abc', '' }, '0<C-v>jjI'), '0:0,0,0,0,1,0,0,0', 'I: a block ending on an empty line')
+t.eq(block({ 'abc', 'abc', '' }, '0<C-v>jjI'), '0:0,0,0,0,1,0,0,0,2,0,0,0', 'I: a block ending on an empty line')
 t.eq(block({ '', 'abc', 'abc' }, '0<C-v>jjA'), '0:0,0,0,1,1,1,1,0,2,1,1,0', 'A: a block starting on an empty line')
 
 -- the block delete leaves "0 alone, as a delete does

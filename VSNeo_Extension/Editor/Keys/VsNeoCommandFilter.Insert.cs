@@ -103,7 +103,8 @@ internal sealed partial class VsNeoCommandFilter
         var keys = CmdLineKeyFor(group, id);
         if (keys == null || !InsertKeyDecision.ShouldClaimInsertMap(
                 mode, true, false, session.State.IsInsertMapped(keys),
-                _cursorSync?.MultiCaretSessionActive == true))
+                _cursorSync?.MultiCaretSessionActive == true
+                || (_view as Microsoft.VisualStudio.Text.Editor.ITextView2)?.MultiSelectionBroker?.HasMultipleSelections == true))
         {
             return false;
         }

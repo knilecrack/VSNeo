@@ -84,6 +84,20 @@ internal sealed partial class CursorSynchronizer
         _caretCommandUntil = unchecked(Environment.TickCount + 500);
     }
 
+    /// <summary>
+    /// UI thread, the command filter's Exec, after Visual Studio ran an
+    /// add-a-caret command. Nothing selected means nothing to expect; a
+    /// selection keeps the expectation until its deadline, in case the
+    /// broker reports it late.
+    /// </summary>
+    internal void CaretCommandDone(IWpfTextView view)
+    {
+        if (view.Selection.IsEmpty && (view as ITextView2)?.MultiSelectionBroker?.HasMultipleSelections != true)
+        {
+            _caretCommand = false;
+        }
+    }
+
     /// <summary>UI thread. Carets from vsneo_multi_carets, placed now or on the entry into insert.</summary>
     internal void ArmMultiCarets(int primary, int[] flat, int validThrough)
     {
@@ -277,7 +291,7 @@ internal sealed partial class CursorSynchronizer
         int caretStart = -1;
         if (fresh)
         {
-            if (!WholeWordMatches.WordAt(text, view.Caret.Position.BufferPosition.Position, out caretStart, out int length))
+            if (!WholeWordMatches.WordAt(text, view.Caret.Position.BufferPosition.Position, out caretStart, out int length, star: true))
             {
                 return false;
             }
@@ -580,6 +594,7 @@ internal sealed partial class CursorSynchronizer
     /// </summary>
     private void FlushHeldTypingBeforeKey(IWpfTextView view)
     {
+        ThreadHelper.ThrowIfNotOnUIThread();
         if (_heldText.Length > 0)
         {
             FlushHeldTyping(view);

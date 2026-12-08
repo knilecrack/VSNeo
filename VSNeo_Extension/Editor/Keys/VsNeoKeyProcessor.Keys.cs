@@ -201,7 +201,8 @@ internal sealed partial class VsNeoKeyProcessor
                 if (encoded != null
                     && InsertKeyDecision.ShouldClaimInsertMap(
                         mode, true, forceVim, session.State.IsInsertMapped(encoded),
-                        _cursorSync.MultiCaretSessionActive))
+                        _cursorSync.MultiCaretSessionActive
+                        || (_view as Microsoft.VisualStudio.Text.Editor.ITextView2)?.MultiSelectionBroker?.HasMultipleSelections == true))
                 {
                     Log.Key("  -> insert map/handler " + encoded);
                     _cursorSync.SyncCaretToNvim(force: true);

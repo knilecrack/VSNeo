@@ -14,17 +14,35 @@ internal static class WholeWordMatches
 {
     public static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
+    private static bool IsLineBreak(char c) => c == (char)10 || c == (char)13;
+
     /// <summary>
     /// The word at <paramref name="offset"/>: the one the character there
     /// belongs to, else the one just before (a caret right after a word).
-    /// False when neither side is a word character.
+    /// With <paramref name="star"/> (a normal-mode block caret, which sits on
+    /// a character) the fallback is Vim's *: the next word on the line.
+    /// False when there is none.
     /// </summary>
-    public static bool WordAt(string text, int offset, out int start, out int length)
+    public static bool WordAt(string text, int offset, out int start, out int length, bool star = false)
     {
         start = length = 0;
-        int at = offset < text.Length && IsWordChar(text[offset]) ? offset
-            : offset > 0 && offset <= text.Length && IsWordChar(text[offset - 1]) ? offset - 1
-            : -1;
+        int at = offset < text.Length && IsWordChar(text[offset]) ? offset : -1;
+        if (at < 0 && star)
+        {
+            for (int i = offset; i < text.Length && !IsLineBreak(text[i]); i++)
+            {
+                if (IsWordChar(text[i]))
+                {
+                    at = i;
+                    break;
+                }
+            }
+        }
+        else if (at < 0 && offset > 0 && offset <= text.Length && IsWordChar(text[offset - 1]))
+        {
+            at = offset - 1;
+        }
+
         if (at < 0)
         {
             return false;

@@ -183,7 +183,7 @@ vim.api.nvim_create_autocmd('ModeChanged', {
         keys = dr_change_keys()
       end
       dr.candidate = { keys = keys, visual = dr.visual or dr_is_visual(old),
-        multi_caret = dr.multi_caret, resumed = resumed }
+        multi_caret = dr.multi_caret, scripted = dr.multi_caret, resumed = resumed }
       dr.pending = {}
       dr.op_start = nil
       dr.visual = false
@@ -211,7 +211,16 @@ vim.api.nvim_create_autocmd('ModeChanged', {
         dr.change = nil
         return
       end
+      -- A session refused below still gets its CmdAtom when keys entered it
+      -- (cw with nvim's cursors, a capture too large): a slot in the queue
+      -- takes that atom, or in a burst it would pair with the next change.
+      -- Not for an insert the companion started (vsneo.multi_caret's
+      -- startinsert): no session atom comes for it.
+      local function hold_atom_slot()
+        if candidate.keys == false and not candidate.scripted then table.insert(dr.awaiting, {}) end
+      end
       if candidate.multi_caret then
+        hold_atom_slot()
         -- Typed at several Visual Studio carets, of which this session saw
         -- one. Not a visual change either: native '.' would redo whatever
         -- came before it (startinsert records nothing), deleting a line
@@ -224,6 +233,7 @@ vim.api.nvim_create_autocmd('ModeChanged', {
         return
       end
       if text == nil then
+        hold_atom_slot()
         -- Rejected capture: replaying a guessed-at text is how buffers
         -- explode, and native '.' would replay the keys with no text at
         -- all. The change stays on record as unrepeatable, so '.' can

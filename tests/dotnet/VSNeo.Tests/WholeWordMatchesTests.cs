@@ -31,6 +31,22 @@ public class WholeWordMatchesTests
         Assert.False(WholeWordMatches.WordAt("a  b", 2, out _, out _));
     }
 
+    [Theory]
+    [InlineData(11, "ScenarioCreateDucks")] // on '(': the next word on the line, as * takes it
+    [InlineData(5, "CreateDucks")]          // on a word: that word
+    public void WordAt_star_takes_the_next_word_on_the_line(int offset, string word)
+    {
+        Assert.True(WholeWordMatches.WordAt(Text, offset, out int start, out int length, star: true));
+        Assert.Equal(word, Text.Substring(start, length));
+    }
+
+    [Fact]
+    public void WordAt_star_stays_on_the_line()
+    {
+        // after the last word of line 1, line 2's void is not taken
+        Assert.False(WholeWordMatches.WordAt(Text, 56, out _, out _, star: true));
+    }
+
     [Fact]
     public void WordAt_takes_underscores_and_digits_as_part_of_the_word()
     {

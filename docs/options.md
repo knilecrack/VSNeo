@@ -379,7 +379,7 @@ would leave insert and drop the carets - and apply again after `<Esc>`. A
 |---|---|---|
 | `vim.g.vsneo_block_carets` | `true` | Blockwise visual `I` / `A` / `c` with a caret per line. `false` keeps nvim's own block insert, which shows the text on the first line only and copies it to the others at `<Esc>`. A mapping of yours on `I`, `A` or `c` in visual mode also wins. |
 
-`.` does not repeat a multi-caret insert (it falls back to nvim's own `.`),
+`.` does not repeat a multi-caret insert (it refuses with a warning: nvim's own `.` would redo the change before it),
 and a macro does not record one: the text typed at the other carets never
 passes through nvim as keys. One `u` undoes the whole insert, block padding
 and deletion included.

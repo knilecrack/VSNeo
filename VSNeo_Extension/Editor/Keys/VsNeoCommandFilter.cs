@@ -216,6 +216,15 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
             }
 
             sync?.ExpectCaretCommand();
+            if (sync != null)
+            {
+                // Run here, so the expectation ends with the command: one
+                // that selected nothing (Shift+Alt+. on whitespace) must not
+                // leave a mouse drag right after it starting a session.
+                int hr = Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
+                sync.CaretCommandDone(_view);
+                return hr;
+            }
         }
 
         // Long command output on screen (MessagePager) takes the keys Visual

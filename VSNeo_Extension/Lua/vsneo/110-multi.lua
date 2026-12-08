@@ -485,15 +485,19 @@ end
     end,
   })
 
-  local mcursors_on_key_ns = vim.api.nvim_create_namespace('vsneo_mcursors')
-  vim.on_key(function()
-    schedule_search_scan('mcursors', 40, send_mcursors)
-  end, mcursors_on_key_ns)
+  -- Only where nvim has cursors (the namespace exists from startup on 0.13):
+  -- on 0.12 every key would arm a timer for nothing.
+  if mc_ns() then
+    local mcursors_on_key_ns = vim.api.nvim_create_namespace('vsneo_mcursors')
+    vim.on_key(function()
+      schedule_search_scan('mcursors', 40, send_mcursors)
+    end, mcursors_on_key_ns)
 
-  vim.api.nvim_create_autocmd({ 'BufEnter', 'TextChanged' }, {
-    group = group,
-    callback = function() schedule_search_scan('mcursors', 40, send_mcursors) end,
-  })
+    vim.api.nvim_create_autocmd({ 'BufEnter', 'TextChanged' }, {
+      group = group,
+      callback = function() schedule_search_scan('mcursors', 40, send_mcursors) end,
+    })
+  end
 end)()
 
 -- The extension checks this after nvim_exec_lua: bump it together with

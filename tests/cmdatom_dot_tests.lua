@@ -119,5 +119,16 @@ end
 ctrl_o_case('Z', 'XYZ bar|Zfoo bar', "i_CTRL-O: '.' repeats what was typed after it, as i")
 ctrl_o_case('', 'XY bar|XY bar', "i_CTRL-O with nothing typed after: '.' repeats the change before it")
 
+-- a refused session still takes its own atom: A with an insert too large
+-- to capture, then cw in the same burst, both atoms deferred to its end -
+-- '.' is cw, not A with cw's text
+scene({ 'foo bar', 'foo bar' })
+keys('A')
+local b = req('nvim_get_current_buf')
+lua('return vsneo.apply_spans(...)', b, { { 0, 7, 0, 7, vim.split(string.rep('x\n', 60), '\n', { plain = true }) } })
+req('nvim_input', '<Esc>ggcwQ<Esc>'); settle()
+keys('G0.')
+eq(req('nvim_buf_get_lines', 0, -2, -1, false)[1], 'Q bar', 'a refused session keeps its atom from the next change')
+
 vim.fn.jobstop(chan)
 print('cmdatom_dot_tests: ALL OK')

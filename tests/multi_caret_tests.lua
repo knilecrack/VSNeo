@@ -39,6 +39,13 @@ t.eq(sent(), '1:0,3,3,0,1,3,3,0', "'end' sends empty carets after each match")
 vsneo.multi_caret('start')
 t.eq(sent(), '1:0,0,0,0,1,0,0,0', "'start' sends empty carets before each match")
 
+-- run from the command line, as a ':lua ...<CR>' mapping does
+scene({ 'foo', 'foo' }, 'foo')
+vim.keymap.set('n', '<F9>', ':lua vsneo.multi_caret()<CR>')
+vim.api.nvim_feedkeys(vim.keycode('<F9>'), 'x', false)
+t.eq(sent(), '0:0,0,3,0,1,0,3,0', ':lua vsneo.multi_caret() from a mapping')
+vim.keymap.del('n', '<F9>')
+
 -- zero-width patterns are carets, not selections
 scene({ 'ab', 'cd' }, '$')
 vsneo.multi_caret()

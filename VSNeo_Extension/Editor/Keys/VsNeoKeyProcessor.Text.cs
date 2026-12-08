@@ -290,22 +290,43 @@ internal sealed partial class VsNeoKeyProcessor
                     // carets can sit after other text (a caret column over
                     // different lines), so each measures its own word, by
                     // Vim's rule (WholeWordMatches.WordBackStart).
+                    // In position order, and never back past the caret
+                    // before: two carets in one word would delete overlapping
+                    // spans, which one edit refuses.
                     var primary = broker.PrimarySelection.InsertionPoint.Position;
-                    using var edit = _view.TextBuffer.CreateEdit();
+                    var carets = new List<SnapshotPoint>();
                     foreach (var selection in broker.AllSelections)
                     {
-                        var at = selection.InsertionPoint.Position;
-                        var atLine = at.GetContainingLine();
-                        int col = at.Position - atLine.Start.Position;
-                        int n = at == primary ? Math.Min(width, col)
-                            : col - Editor.WholeWordMatches.WordBackStart(atLine.GetText(), col);
-                        if (n > 0)
-                        {
-                            edit.Delete(at.Position - n, n);
-                        }
+                        carets.Add(selection.InsertionPoint.Position);
                     }
 
-                    edit.Apply();
+                    carets.Sort((a, b) => a.Position.CompareTo(b.Position));
+                    try
+                    {
+                        using var edit = _view.TextBuffer.CreateEdit();
+                        int floor = 0;
+                        foreach (var at in carets)
+                        {
+                            var atLine = at.GetContainingLine();
+                            int col = at.Position - atLine.Start.Position;
+                            int n = at == primary ? Math.Min(width, col)
+                                : col - Editor.WholeWordMatches.WordBackStart(atLine.GetText(), col);
+                            int start = Math.Max(at.Position - n, floor);
+                            if (at.Position > start)
+                            {
+                                edit.Delete(start, at.Position - start);
+                            }
+
+                            floor = at.Position;
+                        }
+
+                        edit.Apply();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("multi-caret <C-w> failed", ex);
+                    }
+
                     return;
                 }
 

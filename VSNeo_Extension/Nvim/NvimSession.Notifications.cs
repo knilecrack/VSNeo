@@ -106,7 +106,8 @@ internal sealed partial class NvimSession
                 // [primary index, flat {row, startByte, endByte, pad} per
                 // caret]: vsneo.multi_caret / vsneo.block_carets, 0-based,
                 // end exclusive; pad > 0 spaces to append first, -1 the span
-                // to delete first (CursorSynchronizer.MultiCaret).
+                // to delete first (CursorSynchronizer.MultiCaret), then the
+                // buffer's path: the carets are for that document only.
                 if (args != null && args.Length > 1 && args[1] is object[] matches)
                 {
                     try
@@ -117,7 +118,7 @@ internal sealed partial class NvimSession
                             flat[i] = Convert.ToInt32(matches[i]);
                         }
 
-                        MultiCaretsRequested?.Invoke(Convert.ToInt32(args[0]), flat);
+                        MultiCaretsRequested?.Invoke(Convert.ToInt32(args[0]), flat, args.Length > 2 ? args[2] as string : null);
                     }
                     catch (Exception ex)
                     {

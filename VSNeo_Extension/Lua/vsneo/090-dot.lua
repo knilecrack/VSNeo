@@ -5,8 +5,10 @@ end
 vim.on_key(function(key)
   -- On 0.13 the key log runs only inside a macro: its CmdAtoms arrive when
   -- the macro ends, too late for a '.' inside the same macro.
-  if dr.replaying or (dr.atoms and vim.fn.reg_executing() == '') then return end
   local mode = vim.api.nvim_get_mode().mode
+  -- An i_CTRL-O excursion's keys are logged on 0.13 too: they say whether
+  -- the excursion started an insert of its own (<C-o>A).
+  if dr.replaying or (dr.atoms and vim.fn.reg_executing() == '' and mode:sub(1, 3) ~= 'niI') then return end
   if mode:sub(1, 1) == 'n' or dr_is_visual(mode) then
     dr.pending[#dr.pending + 1] = key
     -- Motions pile up between changes; nothing this old can still matter.
@@ -172,7 +174,18 @@ vim.api.nvim_create_autocmd('ModeChanged', {
     -- a change of its own (cw's atom ends at the <C-o> on 0.13), and the
     -- insert it comes back to repeats as i plus what was typed after - or,
     -- with nothing typed, leaves the earlier change as the one '.' repeats.
+    -- An excursion that starts an insert of its own (<C-o>A, <C-o>o, <C-o>cw)
+    -- is that command's change, as in Vim; its keys are the excursion's.
     local resumed = new == 'i' and old:sub(1, 3) == 'niI'
+    local excursion = resumed and table.concat(dr.pending) or nil
+    if excursion ~= nil then
+      local cmd = excursion:gsub('^".', ''):gsub('^%d+', '')
+      if cmd:match('^[aAiIoOsSCc]') or cmd:match('^g[iI]') then
+        resumed = false
+      else
+        excursion = nil
+      end
+    end
 
     if new == 'i' then
       if dr.entry ~= nil then ins_end(dr.entry) end  -- a session whose leave never came
@@ -182,6 +195,8 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       local fallback = nil
       if resumed then
         keys = 'i'
+      elseif excursion ~= nil then
+        keys = excursion
       elseif not dr.atoms then
         keys = dr_change_keys()
       elseif vim.fn.reg_executing() ~= '' then
@@ -276,9 +291,9 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       return
     end
 
-    if old == 'n' and new:sub(1, 2) == 'no' then
+    if (old == 'n' or old:sub(1, 3) == 'niI') and new:sub(1, 2) == 'no' then
       -- Every operator marks its own start, so 'ddcw' still resolves to
-      -- 'cw': the second n:no transition overwrites the first.
+      -- 'cw': the second n:no transition overwrites the first. <C-o>cw too.
       dr.op_start = #dr.pending
       return
     end

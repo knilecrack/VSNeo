@@ -145,8 +145,8 @@ internal sealed partial class NvimSession : IDisposable
         public int EndByte { get; }
     }
 
-    /// <summary>Raised on the RPC thread for vsneo_multi_carets: the primary caret's index, then {row, startByte, endByte, pad} per caret.</summary>
-    public event Action<int, int[]>? MultiCaretsRequested;
+    /// <summary>Raised on the RPC thread for vsneo_multi_carets: the primary caret's index, {row, startByte, endByte, pad} per caret, the buffer's path.</summary>
+    public event Action<int, int[], string?>? MultiCaretsRequested;
 
     /// <summary>Raised on the RPC thread for vsneo_mcursors: a document's path, then {row, byte col} per nvim multicursor.</summary>
     public event Action<string, int[]>? MCursorsChanged;

@@ -75,8 +75,14 @@ internal sealed partial class VsNeoKeyProcessor
         if (encoded != null)
         {
             // A named key or chord (<C-w>, <C-n>, a mapping) after held
-            // letters: they land first (TryHoldTyping). Plain text keys
-            // encode to null and keep holding.
+            // letters: they land first (TryHoldTyping). Space, Enter and
+            // Backspace are typing and join the held text.
+            if (_cursorSync.TryHoldKey(_view, encoded))
+            {
+                args.Handled = true;
+                return;
+            }
+
             _cursorSync.FlushHeldTypingBeforeKey(_view);
         }
 

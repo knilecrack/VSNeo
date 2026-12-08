@@ -4,6 +4,7 @@ using System.Threading;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Editor;
+using Microsoft.VisualStudio.Text.Editor.OptionsExtensionMethods;
 using VSNeo_Extension.Infrastructure;
 using VSNeo_Extension.Nvim;
 
@@ -30,6 +31,7 @@ internal sealed partial class CursorSynchronizer
     // cursor report.
     private int[]? _multiCaretPending;   // {row, startByte, endByte, pad} per caret
     private int _multiCaretPrimary;
+    private string? _multiCaretPath;     // the buffer nvim placed them in; another view's text is not theirs
     private int _multiCaretDeadline;     // TickCount; a request whose insert never came is dropped
     private int _multiCaretValidThrough; // the hub's ModeSequence the request belongs to, at most
     private int _multiCaretLiveSequence; // the ModeSequence of the insert a live session runs in
@@ -89,23 +91,27 @@ internal sealed partial class CursorSynchronizer
     /// UI thread, the command filter's Exec, after Visual Studio ran an
     /// add-a-caret command. Nothing selected means nothing to expect; a
     /// selection keeps the expectation until its deadline, in case the
-    /// broker reports it late.
+    /// broker reports it late. Outside normal and visual mode no session
+    /// starts from it, so nothing is expected either.
     /// </summary>
     internal void CaretCommandDone(IWpfTextView view)
     {
-        if (view.Selection.IsEmpty && (view as ITextView2)?.MultiSelectionBroker?.HasMultipleSelections != true)
+        var mode = VSNeo_ExtensionPackage.Session?.State.Mode;
+        if ((mode != VimMode.Normal && mode != VimMode.Visual)
+            || (view.Selection.IsEmpty && (view as ITextView2)?.MultiSelectionBroker?.HasMultipleSelections != true))
         {
             _caretCommand = false;
         }
     }
 
     /// <summary>UI thread. Carets from vsneo_multi_carets, placed now or on the entry into insert.</summary>
-    internal void ArmMultiCarets(int primary, int[] flat, int validThrough)
+    internal void ArmMultiCarets(int primary, int[] flat, int validThrough, string? path)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         using var perf = Perf.Time("CursorSynchronizer.ArmMultiCarets");
 
         _multiCaretPending = flat;
+        _multiCaretPath = string.IsNullOrEmpty(path) ? null : path;
         _multiCaretPrimary = primary;
         _multiCaretValidThrough = validThrough;
         _multiCaretDeadline = unchecked(Environment.TickCount + MultiCaretArmMs);
@@ -253,6 +259,13 @@ internal sealed partial class CursorSynchronizer
         _multiCaretStarting = true;
         _multiCaretStartDeadline = unchecked(Environment.TickCount + MultiCaretArmMs);
         _multiCaretStartSequence = session.State.ModeSequence;
+        // Out of visual mode: the passes that would hide its cursor block
+        // stand aside for the session from here on.
+        if (_activeView != null)
+        {
+            VisualBlockCaretAdornment.For(_activeView)?.Hide();
+        }
+
         Observe(session.RequestAsync("nvim_exec_lua", "vsneo.vs_carets()", Array.Empty<object>()));
     }
 
@@ -404,6 +417,18 @@ internal sealed partial class CursorSynchronizer
 
         var flat = _multiCaretPending!;
         _multiCaretPending = null;
+
+        // Byte columns of one file, written into another (focus moved while
+        // the request was on its way): A's padding and c's deletions there.
+        string? viewPath = view.TextBuffer.Properties.TryGetProperty(typeof(ITextDocument), out ITextDocument document)
+            ? document.FilePath : null;
+        if (_multiCaretPath != null && (viewPath == null
+            || !string.Equals(NvimStateHub.NormalizePath(viewPath), NvimStateHub.NormalizePath(_multiCaretPath),
+                StringComparison.OrdinalIgnoreCase)))
+        {
+            Log.Write("multi-caret: request for another document dropped");
+            return;
+        }
 
         var broker = (view as ITextView2)?.MultiSelectionBroker;
         if (broker == null)
@@ -607,6 +632,35 @@ internal sealed partial class CursorSynchronizer
         if (_heldText.Length > 0 && ReferenceEquals(view, _heldView))
         {
             FlushHeldTyping(view);
+        }
+    }
+
+    /// <summary>
+    /// UI thread, the key paths. Space, Enter and Backspace typed while
+    /// letters are held join them (Backspace drops the last one) instead of
+    /// releasing them at one caret before the rest exist. Enter is a plain
+    /// line break here, without Visual Studio's smart indent.
+    /// </summary>
+    internal bool TryHoldKey(IWpfTextView view, string key)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (_heldText.Length == 0 || !ReferenceEquals(view, _heldView))
+        {
+            return false;
+        }
+
+        switch (key)
+        {
+            case "<Space>":
+                return TryHoldTyping(view, " ");
+            case "<CR>":
+                return TryHoldTyping(view, view.Options.GetNewLineCharacter());
+            case "<BS>":
+                int cut = _heldText.Length >= 2 && char.IsLowSurrogate(_heldText[_heldText.Length - 1]) ? 2 : 1;
+                _heldText = _heldText.Substring(0, _heldText.Length - cut);
+                return true;
+            default:
+                return false;
         }
     }
 

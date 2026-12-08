@@ -157,7 +157,9 @@ end
   local function begin_multi_carets(primary, flat)
     carets_from_vsneo = true
     dr.multi_caret = true   -- '.' refuses it (090-dot.lua)
-    if #flat > 0 then vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat) end
+    if #flat > 0 then
+      vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat, vim.api.nvim_buf_get_name(0))
+    end
     vim.cmd('startinsert')
   end
 
@@ -169,7 +171,10 @@ end
     local function warn(text)
       vim.api.nvim_echo({ { 'multi-caret: ' .. text, 'WarningMsg' } }, true, {})
     end
-    if vim.api.nvim_get_mode().mode ~= 'n' then return warn('normal mode only') end
+    -- 'c': run as :lua from a mapping; startinsert takes effect once the
+    -- command line is done.
+    local mode = vim.api.nvim_get_mode().mode
+    if mode ~= 'n' and mode ~= 'c' then return warn('normal mode only') end
     local pat = vim.fn.getreg('/')
     if pat == '' then return warn('no search pattern - search with / or * first') end
     -- matchbufline sees the whole line (foo\zsbar keeps its context) and gives
@@ -431,7 +436,7 @@ end
       -- scheduled, after 090-dot.lua built the session's candidate: mark that
       -- one, not dr.multi_caret, which the next insert would pick up.
       if dr.candidate ~= nil then dr.candidate.multi_caret = true end
-      vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat)
+      vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat, vim.api.nvim_buf_get_name(buf))
     end
     send_mcursors()
   end

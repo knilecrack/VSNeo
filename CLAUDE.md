@@ -46,8 +46,9 @@ Non-negotiable corollaries:
   nvim's own cursors (0.13) are about to become carets, typed characters are
   held (`CursorSynchronizer.TryHoldTyping`, at most 250 ms) and written at
   every caret once placed, as a raw buffer edit - so a held `(` gets no
-  auto-closed `)` and no completion trigger. Any named key or command flushes
-  them first, so nothing typed after runs ahead of them.
+  auto-closed `)` and no completion trigger. Space, Enter and Backspace join
+  the held text (Enter as a plain line break, no smart indent); any other
+  named key or command flushes it first, so nothing typed after runs ahead.
   Replace mode (`R`, `gR`) is not insert: every key - text, `<BS>`, `<CR>`,
   `<Del>`, `<Tab>`, arrows - goes to nvim, which owns the cursor there as in
   visual mode (no caret echo back). Visual Studio's overwrite has none of
@@ -727,7 +728,8 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   normal or visual mode (Ctrl+Alt+click, Shift+Alt+./;, Shift+Alt+arrows),
   seen as `MultiSelectionSessionChanged` on the broker, which call
   `vsneo.vs_carets()` to put nvim into insert. nvim-found carets arrive as
-  `vsneo_multi_carets` [primary, flat {row, start byte, end byte, pad}] and
+  `vsneo_multi_carets` [primary, flat {row, start byte, end byte, pad},
+  buffer path] - dropped when the active view shows another document - and
   wait for the mode cache to read Insert - the notification and the mode
   push are separate messages, and selections placed in normal mode are
   cleared by the next caret pass. Gesture carets are held while nvim gets

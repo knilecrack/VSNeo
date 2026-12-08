@@ -83,7 +83,7 @@ public sealed partial class VSNeo_ExtensionPackage
     /// priority the mode change's own caret pass runs at, so the two keep
     /// their order.
     /// </summary>
-    private void OnMultiCaretsRequested(int primary, int[] flat)
+    private void OnMultiCaretsRequested(int primary, int[] flat, string? path)
     {
         var dispatcher = System.Windows.Application.Current?.Dispatcher;
         if (dispatcher == null || _session == null)
@@ -106,7 +106,7 @@ public sealed partial class VSNeo_ExtensionPackage
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             try
-            { Editor.CursorSynchronizer.Instance?.ArmMultiCarets(primary, flat, validThrough); }
+            { Editor.CursorSynchronizer.Instance?.ArmMultiCarets(primary, flat, validThrough, path); }
             catch (Exception ex) { Log.Write("multi-caret placement failed", ex); }
         }));
 #pragma warning restore VSTHRD001

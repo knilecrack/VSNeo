@@ -4673,8 +4673,10 @@ end
 vim.on_key(function(key)
   -- On 0.13 the key log runs only inside a macro: its CmdAtoms arrive when
   -- the macro ends, too late for a '.' inside the same macro.
-  if dr.replaying or (dr.atoms and vim.fn.reg_executing() == '') then return end
   local mode = vim.api.nvim_get_mode().mode
+  -- An i_CTRL-O excursion's keys are logged on 0.13 too: they say whether
+  -- the excursion started an insert of its own (<C-o>A).
+  if dr.replaying or (dr.atoms and vim.fn.reg_executing() == '' and mode:sub(1, 3) ~= 'niI') then return end
   if mode:sub(1, 1) == 'n' or dr_is_visual(mode) then
     dr.pending[#dr.pending + 1] = key
     -- Motions pile up between changes; nothing this old can still matter.
@@ -4840,7 +4842,18 @@ vim.api.nvim_create_autocmd('ModeChanged', {
     -- a change of its own (cw's atom ends at the <C-o> on 0.13), and the
     -- insert it comes back to repeats as i plus what was typed after - or,
     -- with nothing typed, leaves the earlier change as the one '.' repeats.
+    -- An excursion that starts an insert of its own (<C-o>A, <C-o>o, <C-o>cw)
+    -- is that command's change, as in Vim; its keys are the excursion's.
     local resumed = new == 'i' and old:sub(1, 3) == 'niI'
+    local excursion = resumed and table.concat(dr.pending) or nil
+    if excursion ~= nil then
+      local cmd = excursion:gsub('^".', ''):gsub('^%d+', '')
+      if cmd:match('^[aAiIoOsSCc]') or cmd:match('^g[iI]') then
+        resumed = false
+      else
+        excursion = nil
+      end
+    end
 
     if new == 'i' then
       if dr.entry ~= nil then ins_end(dr.entry) end  -- a session whose leave never came
@@ -4850,6 +4863,8 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       local fallback = nil
       if resumed then
         keys = 'i'
+      elseif excursion ~= nil then
+        keys = excursion
       elseif not dr.atoms then
         keys = dr_change_keys()
       elseif vim.fn.reg_executing() ~= '' then
@@ -4944,9 +4959,9 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       return
     end
 
-    if old == 'n' and new:sub(1, 2) == 'no' then
+    if (old == 'n' or old:sub(1, 3) == 'niI') and new:sub(1, 2) == 'no' then
       -- Every operator marks its own start, so 'ddcw' still resolves to
-      -- 'cw': the second n:no transition overwrites the first.
+      -- 'cw': the second n:no transition overwrites the first. <C-o>cw too.
       dr.op_start = #dr.pending
       return
     end
@@ -5451,7 +5466,9 @@ end
   local function begin_multi_carets(primary, flat)
     carets_from_vsneo = true
     dr.multi_caret = true   -- '.' refuses it (090-dot.lua)
-    if #flat > 0 then vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat) end
+    if #flat > 0 then
+      vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat, vim.api.nvim_buf_get_name(0))
+    end
     vim.cmd('startinsert')
   end
 
@@ -5463,7 +5480,10 @@ end
     local function warn(text)
       vim.api.nvim_echo({ { 'multi-caret: ' .. text, 'WarningMsg' } }, true, {})
     end
-    if vim.api.nvim_get_mode().mode ~= 'n' then return warn('normal mode only') end
+    -- 'c': run as :lua from a mapping; startinsert takes effect once the
+    -- command line is done.
+    local mode = vim.api.nvim_get_mode().mode
+    if mode ~= 'n' and mode ~= 'c' then return warn('normal mode only') end
     local pat = vim.fn.getreg('/')
     if pat == '' then return warn('no search pattern - search with / or * first') end
     -- matchbufline sees the whole line (foo\zsbar keeps its context) and gives
@@ -5725,7 +5745,7 @@ end
       -- scheduled, after 090-dot.lua built the session's candidate: mark that
       -- one, not dr.multi_caret, which the next insert would pick up.
       if dr.candidate ~= nil then dr.candidate.multi_caret = true end
-      vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat)
+      vim.rpcnotify(chan, 'vsneo_multi_carets', primary, flat, vim.api.nvim_buf_get_name(buf))
     end
     send_mcursors()
   end

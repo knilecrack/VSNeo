@@ -634,7 +634,10 @@ resize that would cover the cursor), `laststatus=0` (also against a live
 `:set`: each row it takes is a row nvim's window lacks next to Visual
 Studio's view),
 `swapfile=false`, `backup=false`, `writebackup=false`, `shortmess+=A`,
-`foldmethod=manual`, `foldlevel=99`, `inccommand=''`. `filetype plugin
+`foldmethod=manual`, `foldlevel=99`, `inccommand=''`, and
+`g:snacks_scroll=false` / `g:minianimate_disable=true` (scroll animation
+plugins move nvim's own window step by step; Visual Studio animates scrolls
+itself, see `vsneo_scroll_animation_length`). `filetype plugin
 indent on` is set, and `clipboard=unnamedplus` when a clipboard is
 available, so yanks and Visual Studio's clipboard are one. `:w` is routed
 to Visual Studio's save (a `BufWriteCmd`), so nvim never writes the file.

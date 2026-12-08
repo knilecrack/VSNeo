@@ -121,6 +121,18 @@ end
 -- stops them being sent at all.
 vim.o.inccommand = ''
 
+-- Scroll animation plugins move nvim's own window: on <C-d> snacks.nvim's
+-- scroll (on in LazyVim) puts the window back where it was and steps it
+-- down on a timer. Visual Studio follows nvim's topline, so it showed the
+-- steps - and here the animation stalled after the first, leaving nvim's
+-- window one line on per <C-d> while its cursor went half a page: <C-d>
+-- looked like it did not scroll. Visual Studio animates scrolls itself
+-- (SmoothScroller). Both plugins read these on every scroll, so setting
+-- them here works whenever and however the plugin is set up; LazyVim's VS
+-- Code extra turns snacks' scroll off for the same reason.
+vim.g.snacks_scroll = false
+vim.g.minianimate_disable = true
+
 -- No swap files, and this one is not an optimisation. Naming a buffer
 -- after a real path makes nvim treat it as a real file, so it looks for a
 -- swap file, and on finding one it raises the modal E325 ATTENTION

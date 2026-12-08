@@ -65,7 +65,7 @@ public class KeymapCatalogTests
         // <leader>u: u continues a mapping, so it is not Visual Studio's undo
         Assert.True(catalog.IsKeymapOrPrefix(VimMode.Normal, "<Space>u"));
         Assert.True(catalog.IsKeymapOrPrefix(VimMode.Normal, "<Space>uS"));   // the whole lhs
-        Assert.True(catalog.IsKeymapOrPrefix(VimMode.Normal, "<C-w><C-r>") == false);
+        Assert.False(catalog.IsKeymapOrPrefix(VimMode.Normal, "<C-w><C-r>"));
         Assert.True(catalog.IsKeymapOrPrefix(VimMode.Normal, "<C-w>r"));
         // nothing continues <leader>x, and a lone u is no prefix of anything here
         Assert.False(catalog.IsKeymapOrPrefix(VimMode.Normal, "<Space>x"));

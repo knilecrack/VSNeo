@@ -69,5 +69,15 @@ keys('<Space>uX')
 eq(lua('return vim.g.ux_ran'), true, '<leader>uX ran')
 eq(all(), 'one|two|three', 'and changed nothing')
 
+-- keys nvim was waiting for: the u that now reaches it is theirs
+req('nvim_win_set_cursor', 0, { 1, 0 })
+keys('ru')
+eq(all(), 'une|two|three', 'ru replaced the character with u')
+lua('vsneo.set_all_lines(0, ...)', { 'one', 'two', 'three' })
+lua('_G.sent = {}')
+keys('3u')
+eq(all(), 'one|two|three', '3u kept the text')
+eq(asked('Edit.Undo'), true, '3u asked Visual Studio to undo')
+
 vim.fn.jobstop(chan)
 print('undo_guard_tests: ALL OK')

@@ -114,11 +114,10 @@ internal sealed partial class VsNeoKeyProcessor
         // Not while an overlay reads keys: u is then a jump label or a
         // pattern character, and nvim's prompt is waiting for it.
         if (!session.State.OverlayActive && InsertKeyDecision.ShouldUndoText(mode, args.Text)
-            && !ContinuesMapping(session, mode, "u"))
+            && !UndoKeyGoesToNvim(session, mode, "u"))
         {
             Log.Key("  -> undo (VS-side)");
             ResetWhichKey();
-            DropPendingCount(session);
             UndoRedo(undo: true);
             ReleaseCtrlO(session);
             args.Handled = true;

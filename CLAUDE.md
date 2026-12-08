@@ -873,10 +873,13 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   chord unclaimed in PreviewKeyDown, so TextInput fires and sends the produced
   character to nvim like any other; only a non-printable Ctrl+Alt result is
   left to Visual Studio. Before, AltGr text overwrote the file in normal mode.
-- A count or register prefix before `u`/`<C-r>` (`3u`, `"au`) is dropped with
-  an `<Esc>` when the cached showcmd is non-empty: the undo runs VS-side, so
-  nvim never saw the key that would have consumed the count, and the next `j`
-  moved three lines. The count does not repeat the undo.
+- A `u`/`<C-r>` typed while nvim holds keys (cached showcmd non-empty: `3u`,
+  `"au`, `ru`, `fu`, `mu`) goes to nvim, whose mapped `u`/`<C-r>` is one
+  Visual Studio undo/redo - or the replacement character, search target,
+  mark name it was meant as. Before, the undo ran Visual Studio-side and an
+  `<Esc>` dropped the prefix: a count was swallowed (the next `j` had moved
+  three lines without it), and `ru` undid instead of replacing. The count
+  does not repeat the undo.
 
 ## Measuring snappiness
 
@@ -1026,10 +1029,10 @@ same priority so they apply in wire order.
   accented Latin early.
 - **Undo ownership.** Two undo stacks is unwinnable. VS's `ITextUndoHistory` is
   authoritative; `u` and `Ctrl+R` are intercepted in `VsNeoKeyProcessor`
-  (normal mode only) and executed against the view's history. One exception:
-  when the which-key prefix plus the key is a mapping or its start
-  (`<leader>uS`) and nvim still holds the prefix (cached showcmd), the key
-  goes to nvim (`ContinuesMapping`). Because such a key can still land in
+  (normal mode only) and executed against the view's history. The exception:
+  while nvim holds keys (cached showcmd) or the which-key prefix plus the
+  key is a mapping or its start (`<leader>uS`), the key goes to nvim
+  (`InsertKeyDecision.UndoKeyGoesToNvim`). Because such a key can land in
   nvim on its own - the sequence abandoned, Vim running the held keys one
   by one - the companion maps nvim's `u` and `<C-r>` to Visual Studio's
   `Edit.Undo`/`Edit.Redo`, so nvim's own undo never runs from a key

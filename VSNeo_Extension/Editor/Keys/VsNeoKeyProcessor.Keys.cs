@@ -218,11 +218,10 @@ internal sealed partial class VsNeoKeyProcessor
         // nvim's redo tree mirrors its undo tree, and neither is authoritative.
         if (InsertKeyDecision.ShouldRedo(
             mode, args.Key == Key.R && Keyboard.Modifiers == ModifierKeys.Control)
-            && !ContinuesMapping(session, mode, "<C-r>"))
+            && !UndoKeyGoesToNvim(session, mode, "<C-r>"))
         {
             Log.Key("  -> redo (VS-side)");
             ResetWhichKey();
-            DropPendingCount(session);
             UndoRedo(undo: false);
             ReleaseCtrlO(session);
             args.Handled = true;
@@ -306,24 +305,6 @@ internal sealed partial class VsNeoKeyProcessor
             return;
         }
 
-        session.Input("<Esc>");
-    }
-
-    /// <summary>
-    /// A count or register prefix typed before u / &lt;C-r&gt; went to nvim
-    /// as keys, the undo key did not: after 3u nvim still held the 3 and
-    /// the next j moved three lines. &lt;Esc&gt; drops it. Reads the cached
-    /// showcmd only. Not during a &lt;C-o&gt; excursion: there ReleaseCtrlO's
-    /// own &lt;Esc&gt; drops it, and a second one would leave insert.
-    /// </summary>
-    private void DropPendingCount(NvimSession session)
-    {
-        if (_ctrlOPending || string.IsNullOrEmpty(session.State.ShowCmd))
-        {
-            return;
-        }
-
-        Log.Key("  -> <Esc> drops pending '" + session.State.ShowCmd + "'");
         session.Input("<Esc>");
     }
 

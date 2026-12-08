@@ -106,19 +106,6 @@ internal static class InsertKeyDecision
         mode == VimMode.Normal && text == "u";
 
     /// <summary>
-    /// u / &lt;C-r&gt; that belong to what nvim is in the middle of go to nvim
-    /// instead of Visual Studio's undo: nvim holds keys (showcmd not empty -
-    /// ru, fu, "up, mu, a count), or the which-key prefix plus the key is a
-    /// mapping or its start (&lt;leader&gt;uS, even before showcmd catches up).
-    /// Safe because the companion maps nvim's own u and &lt;C-r&gt; to Visual
-    /// Studio's undo/redo: whatever nvim makes of the key, its undo tree never
-    /// runs. Not during a &lt;C-o&gt; excursion, which keeps the Visual
-    /// Studio-side undo and its own release.
-    /// </summary>
-    public static bool UndoKeyGoesToNvim(bool ctrlOPending, bool nvimHoldsKeys, bool continuesMapping) =>
-        !ctrlOPending && (nvimHoldsKeys || continuesMapping);
-
-    /// <summary>
     /// A Ctrl+Alt result that is not printable stays Visual Studio's (AltGr
     /// produces printable text on many layouts; control output is not text).
     /// </summary>

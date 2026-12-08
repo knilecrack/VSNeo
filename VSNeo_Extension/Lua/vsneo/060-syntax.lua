@@ -241,13 +241,6 @@ for lhs, command in pairs({
   ['<leader>f'] = 'Edit.FormatDocument',
   -- nvim's undo tree must not run (see :Undo above); these walk Visual
   -- Studio's history instead. U has no line-undo equivalent: plain undo.
-  -- u and <C-r> are Visual Studio's on the key path, but one can still
-  -- reach nvim: forwarded as part of a mapping prefix (<leader>u...) that
-  -- then never completes - Vim runs the held keys one by one, and its own
-  -- u reverted the mirror to its empty start (a whole file wiped). Mapped,
-  -- that u is one Visual Studio undo, the same as in a macro.
-  ['u'] = 'Edit.Undo',
-  ['<C-r>'] = 'Edit.Redo',
   ['g-'] = 'Edit.Undo',
   ['g+'] = 'Edit.Redo',
   ['U'] = 'Edit.Undo',

@@ -62,32 +62,6 @@ internal sealed partial class VsNeoKeyProcessor
         }
     }
 
-    /// <summary>
-    /// Whether u / &lt;C-r&gt; belongs to nvim rather than Visual Studio's undo
-    /// (see InsertKeyDecision.UndoKeyGoesToNvim). Taken as an undo after
-    /// &lt;leader&gt;, &lt;leader&gt;uS ran an undo and sent a lone S, which
-    /// cleared the line; after r, ru undid instead of replacing. Cached state
-    /// only: the showcmd cache and the which-key prefix.
-    /// </summary>
-    private bool UndoKeyGoesToNvim(NvimSession session, VimMode mode, string key)
-    {
-        bool continuesMapping = false;
-        if (_whichKeyPrefix.Length > 0)
-        {
-            try
-            {
-                continuesMapping = session.State.IsKeymapOrPrefix(mode, _whichKeyPrefix + key);
-            }
-            catch (Exception ex)
-            {
-                Infrastructure.Log.Write("mapping lookup failed", ex);
-            }
-        }
-
-        return InsertKeyDecision.UndoKeyGoesToNvim(
-            _ctrlOPending, !string.IsNullOrEmpty(session.State.ShowCmd), continuesMapping);
-    }
-
     // Resolved lazily from the view's property bag, then cached: the bag
     // lookup ran per keystroke. Both popups may legitimately not exist yet
     // (created on first use elsewhere), so only a found one is cached.

@@ -158,6 +158,41 @@ the atoms' `lhs` includes exactly those keys.
 
 Kept here so the reasoning is not lost.
 
+- **`u` after a `<leader>` prefix (`<leader>uS`) reaching nvim.** The
+  key processor takes every normal-mode `u`/`<C-r>` as Visual Studio's undo
+  (`VsNeoKeyProcessor`, undo ownership in CLAUDE.md), so a mapping whose lhs
+  continues with `u` - LazyVim's whole `<leader>u` toggle group - ran an
+  undo, dropped the pending `<Space>` with `<Esc>` and sent the rest alone
+  (`<leader>uS` became an undo plus `S`, clearing the line). Tried in #149
+  (closed): forward `u` to nvim when the which-key prefix plus `u` is a
+  mapping or its start. It is a dead end as long as nvim's own undo exists,
+  because a forwarded `u` is only safe while nvim really completes the
+  mapping, and nothing on the key path can guarantee that:
+  - A sequence that does not complete - `timeoutlen` running out (LazyVim
+    sets 300 ms, counting on the which-key plugin to hold the prefix, which
+    it cannot here), `<Esc>`, a key that matches nothing - makes Vim run the
+    held keys one by one, its own `u` among them. nvim's undo tree reaches
+    back to the mirror's empty prime: it wiped a whole file in an F5 session.
+  - Mapping nvim's `u`/`<C-r>` to Visual Studio's undo (a guard) is not
+    enough: a config or plugin mapping `u` itself replaces the guard, the
+    guard's `vsneo.cmd('Edit.Undo')` bypasses `UndoRedo` (no insert-session
+    grouping, no flash, no caret sync), and it lands in whichever view has
+    focus when nvim's `timeoutlen` finally resolves - not the document the
+    keys were typed in. Through DTE, `Edit.Undo` also reported "not
+    available"; the view's command chain (`EditorRouted`) runs it.
+  - "Is a prefix pending?" has no reliable local answer: the showcmd cache
+    lags the key, is empty with `noshowcmd`/`showcmdloc`, and stays empty
+    for keys read by `getcharstr()` (VSNeo's own f/t, jump labels); the
+    which-key prefix goes stale on `<Esc>`, timeouts and keys the command
+    filter sends.
+  - Forwarding counted or prefixed `u` (`3u`, `"au`, `ru`) also records it
+    into macros, where the replayed undo (an async notification) lands
+    after the macro's later edits.
+  What works instead: no `u` after `<leader>` in VSNeo mappings (the user
+  config moved its scroll toggle to `<leader>ts`). A real fix would need the
+  decision made in nvim, not on the key path - for example a companion-side
+  check that runs the mapping when it completes and otherwise asks the
+  extension for its `UndoRedo`, for the document the keys were typed in.
 - **Keep `~/.vsneorc` + `~/.vsneo/pack` as the only config.** Small support
   surface, and a ceiling: no plugin manager, no `lua/` modules, nothing
   shared with a terminal config, a VSNeo-only layout to learn. Replaced by a

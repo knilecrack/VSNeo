@@ -22,10 +22,6 @@ internal sealed partial class NvimStateHub
     public bool HasKeymapChildren(VimMode mode, string prefix) =>
         _keymaps.HasKeymapChildren(mode, prefix);
 
-    /// <summary>See <see cref="KeymapCatalog.IsKeymapOrPrefix"/>.</summary>
-    public bool IsKeymapOrPrefix(VimMode mode, string keys) =>
-        _keymaps.IsKeymapOrPrefix(mode, keys);
-
     /// <summary>
     /// The register a macro is being recorded into ("q", "a", ...), or
     /// null when not recording. Driven by RecordingEnter/RecordingLeave,

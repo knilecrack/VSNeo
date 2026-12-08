@@ -117,19 +117,6 @@ public class InsertKeyDecisionTests
     }
 
     [Fact]
-    public void Undo_key_goes_to_nvim_when_it_belongs_to_what_nvim_holds()
-    {
-        // r, f, ", m, a count waiting: u is their next key (ru, fu, "up)
-        Assert.True(InsertKeyDecision.UndoKeyGoesToNvim(ctrlOPending: false, nvimHoldsKeys: true, continuesMapping: false));
-        // <leader>u before showcmd has caught up, or with showcmd off
-        Assert.True(InsertKeyDecision.UndoKeyGoesToNvim(ctrlOPending: false, nvimHoldsKeys: false, continuesMapping: true));
-        // nothing pending: plain u is Visual Studio's undo
-        Assert.False(InsertKeyDecision.UndoKeyGoesToNvim(ctrlOPending: false, nvimHoldsKeys: false, continuesMapping: false));
-        // a <C-o> excursion keeps the Visual Studio-side undo
-        Assert.False(InsertKeyDecision.UndoKeyGoesToNvim(ctrlOPending: true, nvimHoldsKeys: true, continuesMapping: true));
-    }
-
-    [Fact]
     public void Undo_is_normal_mode_u()
     {
         Assert.True(InsertKeyDecision.ShouldUndoText(VimMode.Normal, "u"));

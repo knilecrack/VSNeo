@@ -12,10 +12,8 @@
 -- nvim has no "a mapping was added" event, so the table is refreshed on
 -- every SourcePost (a lazy :packadd, a manual :source - debounced, one table
 -- per plugin, not per file), on every BufEnter (buffer-local mappings are
--- per buffer), on lazy.nvim's VeryLazy and LazyLoad (debounced too: LazyVim
--- requires its keymaps file there, with no SourcePost), and through
--- vsneo.keymaps_refresh() for mappings defined interactively on the
--- command line.
+-- per buffer), and through vsneo.keymaps_refresh() for mappings defined
+-- interactively on the command line.
 ------------------------------------------------------------------
 
 local function collect_keymaps(mode)
@@ -121,27 +119,6 @@ vim.api.nvim_create_autocmd('SourcePost', {
 vim.api.nvim_create_autocmd('BufEnter', {
   group = group,
   callback = send_keymaps,
-})
-
--- LazyVim requires its keymaps file on VeryLazy (and plugins add theirs on
--- LazyLoad): no SourcePost, no BufEnter, so the table the key path reads
--- missed them until the next document switch - and with them the <leader>
--- prefixes that keep u from being taken as Visual Studio's undo.
-vim.api.nvim_create_autocmd('User', {
-  group = group,
-  pattern = { 'VeryLazy', 'LazyLoad' },
-  -- Debounced like SourcePost above: LazyVim fires LazyLoad for dozens of
-  -- plugins around VeryLazy, and each push scans every mapping.
-  callback = function()
-    if keymaps_timer and not keymaps_timer:is_closing() then
-      keymaps_timer:stop()
-      keymaps_timer:close()
-    end
-    keymaps_timer = vim.defer_fn(function()
-      keymaps_timer = nil
-      send_keymaps()
-    end, 300)
-  end,
 })
 
 _G.vsneo.keymaps_refresh = function()

@@ -67,6 +67,16 @@ t.eq(sent(), nil, 'an invalid pattern sends nothing')
 
 -- Blockwise visual I / A / c: a caret per line of the block, Vim's rules
 -- for short lines, pad > 0 for A's padding, pad -1 for c's deletion.
+-- feedkeys' x queues an <Esc> behind the keys, which the mapping's
+-- typeahead peek would take for a macro: typed keys peek empty, as nvim_input
+-- delivers them in production. The queued-keys case below peeks for real.
+local real_getchar = vim.fn.getchar
+local peek_empty = true
+vim.fn.getchar = function(...)
+  if peek_empty and select('#', ...) == 1 and ... == 1 then return 0 end
+  return real_getchar(...)
+end
+
 local function block(lines, keys)
   vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
@@ -136,5 +146,11 @@ t.eq(block({ '', 'abc', 'abc' }, '0<C-v>jjA'), '0:0,0,0,1,1,1,1,0,2,1,1,0', 'A: 
 vim.fn.setreg('0', 'kept', 'v')
 block({ 'abcd', 'abcd' }, '0l<C-v>jlc')
 t.eq(vim.fn.getreg('0'), 'kept', 'c: "0 untouched')
+
+-- keys queued behind I (a macro, :normal) get nvim's native block insert:
+-- no caret could be placed before nvim finished the insert on its own
+peek_empty = false
+t.eq(block({ 'abc', 'abc' }, '0<C-v>jIX<Esc>'), nil, 'queued keys: no carets asked for')
+t.eq(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '|'), 'Xabc|Xabc', 'queued keys: native block insert')
 
 print('multi_caret_tests: ok')

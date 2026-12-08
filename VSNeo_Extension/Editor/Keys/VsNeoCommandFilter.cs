@@ -187,6 +187,11 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
         // second key, which is a different problem needing a different fix.
         Log.Key("Exec " + Describe(pguidCmdGroup, nCmdID));
 
+        // Letters held for carets nvim is about to place (TryHoldTyping) were
+        // typed before this command: Backspace, Enter, the arrows must not
+        // run ahead of them. A field read when nothing is held.
+        _cursorSync.FlushHeldTypingBeforeKey(_view);
+
         if (_passingThrough != 0 && nCmdID == _passingThrough && pguidCmdGroup == VSConstants.VSStd2K)
         {
             return Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);

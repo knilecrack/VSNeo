@@ -72,6 +72,14 @@ internal sealed partial class VsNeoKeyProcessor
         // did nothing at all.
         VimMode? resolved = session != null ? ResolveCtrlO(session, session.State.Mode) : (VimMode?)null;
         var encoded = KeyEncoder.Encode(args);
+        if (encoded != null)
+        {
+            // A named key or chord (<C-w>, <C-n>, a mapping) after held
+            // letters: they land first (TryHoldTyping). Plain text keys
+            // encode to null and keep holding.
+            _cursorSync.FlushHeldTypingBeforeKey(_view);
+        }
+
         var owner = session != null && resolved.HasValue
             ? session.State.Routing.OwnerFor(encoded, resolved.Value) : KeyOwner.Unspecified;
         if (owner == KeyOwner.Ide)

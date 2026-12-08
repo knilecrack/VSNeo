@@ -44,6 +44,7 @@ internal sealed partial class CursorSynchronizer
     // held until it arrives, or until the deadline if it never does.
     private bool _multiCaretStarting;
     private int _multiCaretStartDeadline;
+    private int _multiCaretStartSequence; // the ModeSequence the gesture was made at
 
     private bool _multiCaretLive;        // in insert with the carets: they are the typist's
     private bool _placingMultiCarets;    // our own broker calls, not a user gesture
@@ -145,7 +146,12 @@ internal sealed partial class CursorSynchronizer
             (view as ITextView2)?.MultiSelectionBroker?.ClearSecondarySelections();
         }
 
-        if (_multiCaretStarting && unchecked(now - _multiCaretStartDeadline) > 0)
+        // A start ends at its deadline, or once the mode moved twice without
+        // a pass seeing Insert: the insert came and went (Esc in the same
+        // burst), or something else took nvim's modes. Held longer, the
+        // gesture's carets stay and every caret pass stands aside.
+        if (_multiCaretStarting && (unchecked(now - _multiCaretStartDeadline) > 0
+            || (mode != VimMode.Insert && sequence - _multiCaretStartSequence >= 2)))
         {
             _multiCaretStarting = false;
         }
@@ -246,6 +252,7 @@ internal sealed partial class CursorSynchronizer
         _caretCommand = false;
         _multiCaretStarting = true;
         _multiCaretStartDeadline = unchecked(Environment.TickCount + MultiCaretArmMs);
+        _multiCaretStartSequence = session.State.ModeSequence;
         Observe(session.RequestAsync("nvim_exec_lua", "vsneo.vs_carets()", Array.Empty<object>()));
     }
 
@@ -588,14 +595,16 @@ internal sealed partial class CursorSynchronizer
     }
 
     /// <summary>
-    /// UI thread, before a key leaves insert-mode typing for nvim (Escape, an
-    /// insert mapping, i_CTRL-O): held letters were typed first, so they land
-    /// first - inside the insert, its capture and its undo group.
+    /// UI thread, before any key that is not plain text: Escape, an insert
+    /// mapping, i_CTRL-O, &lt;C-w&gt;, and every command (Backspace, Enter,
+    /// the arrows). Held letters were typed first, so they land first -
+    /// inside the insert, its capture and its undo group. A field read when
+    /// nothing is held.
     /// </summary>
-    private void FlushHeldTypingBeforeKey(IWpfTextView view)
+    internal void FlushHeldTypingBeforeKey(IWpfTextView view)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        if (_heldText.Length > 0)
+        if (_heldText.Length > 0 && ReferenceEquals(view, _heldView))
         {
             FlushHeldTyping(view);
         }

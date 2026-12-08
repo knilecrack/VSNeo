@@ -286,16 +286,19 @@ internal sealed partial class VsNeoKeyProcessor
                 var broker = (_view as Microsoft.VisualStudio.Text.Editor.ITextView2)?.MultiSelectionBroker;
                 if (broker != null && broker.HasMultipleSelections)
                 {
-                    // A multi-caret session types the same text at every
-                    // caret, so the word nvim measured at the primary is as
-                    // wide at the others: the same width goes at each, never
-                    // past its own line's start.
+                    // nvim measured the word at the primary only; the other
+                    // carets can sit after other text (a caret column over
+                    // different lines), so each measures its own word, by
+                    // Vim's rule (WholeWordMatches.WordBackStart).
+                    var primary = broker.PrimarySelection.InsertionPoint.Position;
                     using var edit = _view.TextBuffer.CreateEdit();
                     foreach (var selection in broker.AllSelections)
                     {
                         var at = selection.InsertionPoint.Position;
                         var atLine = at.GetContainingLine();
-                        int n = Math.Min(width, at.Position - atLine.Start.Position);
+                        int col = at.Position - atLine.Start.Position;
+                        int n = at == primary ? Math.Min(width, col)
+                            : col - Editor.WholeWordMatches.WordBackStart(atLine.GetText(), col);
                         if (n > 0)
                         {
                             edit.Delete(at.Position - n, n);

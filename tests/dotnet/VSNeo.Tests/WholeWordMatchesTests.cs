@@ -47,6 +47,16 @@ public class WholeWordMatchesTests
         Assert.False(WholeWordMatches.WordAt(Text, 56, out _, out _, star: true));
     }
 
+    [Theory]
+    [InlineData("x = CreateFoo", 13, 4)]  // a word
+    [InlineData("  y = Foo", 9, 6)]       // a shorter word: its own start, not the primary's width
+    [InlineData("foo(  ", 6, 3)]          // blanks, then punctuation as its own run
+    [InlineData("   ", 3, 0)]             // blanks only: to the line's start
+    public void WordBackStart_stops_where_ctrl_w_does(string line, int col, int expected)
+    {
+        Assert.Equal(expected, WholeWordMatches.WordBackStart(line, col));
+    }
+
     [Fact]
     public void WordAt_takes_underscores_and_digits_as_part_of_the_word()
     {

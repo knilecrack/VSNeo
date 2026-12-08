@@ -341,7 +341,10 @@ end
     for _, key in ipairs({ 'I', 'A', 'c' }) do
       if vim.fn.maparg(key, 'x') == '' then
         vim.keymap.set('x', key, function()
-          if vim.fn.mode() ~= '\22' then return key end
+          -- Keys already waiting behind this one (a macro, :normal, a fast
+          -- burst) mean nvim runs the insert on its own before any caret
+          -- could be placed: its native block insert does the job then.
+          if vim.fn.mode() ~= '\22' or vim.fn.getchar(1) ~= 0 then return key end
           return '<Cmd>lua vsneo.block_carets("' .. key .. '")<CR>'
         end, { expr = true, desc = 'VSNeo: block ' .. key .. ' with a caret per line' })
       end

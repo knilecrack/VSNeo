@@ -42,7 +42,12 @@ Non-negotiable corollaries:
   frees both chords from File.NewFile/File.Print. With a popup open the list
   walk wins over a user's imap of either key (imaps never run then).
   One exception: while the mirror holds unapplied remote edits, typed
-  characters go through nvim instead (see the design notes).
+  characters go through nvim instead (see the design notes). A second: while
+  nvim's own cursors (0.13) are about to become carets, typed characters are
+  held (`CursorSynchronizer.TryHoldTyping`, at most 250 ms) and written at
+  every caret once placed, as a raw buffer edit - so a held `(` gets no
+  auto-closed `)` and no completion trigger. Any named key or command flushes
+  them first, so nothing typed after runs ahead of them.
   Replace mode (`R`, `gR`) is not insert: every key - text, `<BS>`, `<CR>`,
   `<Del>`, `<Tab>`, arrows - goes to nvim, which owns the cursor there as in
   visual mode (no caret echo back). Visual Studio's overwrite has none of

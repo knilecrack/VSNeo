@@ -16,6 +16,8 @@ internal static class WholeWordMatches
 
     private static bool IsLineBreak(char c) => c == (char)10 || c == (char)13;
 
+    private static bool IsBlank(char c) => c == (char)32 || c == (char)9;
+
     /// <summary>
     /// The word at <paramref name="offset"/>: the one the character there
     /// belongs to, else the one just before (a caret right after a word).
@@ -62,6 +64,32 @@ internal static class WholeWordMatches
         start = s;
         length = e - s;
         return true;
+    }
+
+    /// <summary>
+    /// Where i_CTRL-W stops on a line, from column <paramref name="col"/>:
+    /// blanks first, then a run of word characters or a run of other
+    /// non-blanks, as Vim's default 'iskeyword' sees them. Never before the
+    /// line's start.
+    /// </summary>
+    public static int WordBackStart(string line, int col)
+    {
+        int i = System.Math.Min(col, line.Length);
+        while (i > 0 && IsBlank(line[i - 1]))
+        {
+            i--;
+        }
+
+        if (i > 0)
+        {
+            bool word = IsWordChar(line[i - 1]);
+            while (i > 0 && !IsBlank(line[i - 1]) && IsWordChar(line[i - 1]) == word)
+            {
+                i--;
+            }
+        }
+
+        return i;
     }
 
     /// <summary>Start offsets of every whole-word occurrence, in order.</summary>

@@ -128,7 +128,7 @@ was read.
 
 | Option | Default | |
 |---|---|---|
-| `vim.g.vsneo_cmdatom` | `true` | nvim 0.13+: `.` takes the change's keys from the `CmdAtom` event instead of the companion's own key log. `false` keeps the key log. No effect on 0.12. See `docs/experiments.md`. |
+| `vim.g.vsneo_cmdatom` | `true` | Experimental, nvim nightly (0.13) only: `.` takes the change's keys from the `CmdAtom` event instead of the companion's own key log. `false` keeps the key log. No effect on 0.12. See `docs/experiments.md`. |
 | `vim.g.vsneo_dnd` | `false` | `true` turns every animation and effect off at once: trail, effects, smooth scrolling, beacon, custom cursor, glow, mode line. Just Visual Studio's plain caret. Your other settings are kept and come back when it is off. |
 
 `:VSNeoDnd` toggles it live, `:VSNeoDnd on` / `:VSNeoDnd off` set it. A mapping:
@@ -354,7 +354,7 @@ mode.
 |---|---|
 | Search matches | Search with `/` or `*`, then call `vsneo.multi_caret()` (no default key; map it, e.g. `<leader>mc`). Every match is selected, so typing replaces them; `vsneo.multi_caret('start')` / `('end')` put an empty caret before / after each instead. |
 | Visual block | `<C-v>`, select the column, then `I` (insert at the block's left edge), `A` (append after its right edge; short lines are padded with spaces as in Vim, and after `$` every line's end is used) or `c` (delete the block, insert in its place). Every line gets a caret, so the typing shows on all of them as you type, not only after `<Esc>`. Lines that end before the block are skipped by `I` and `c`, as in Vim. |
-| nvim's own cursors | Neovim nightly only (`:h multicursor`): `Q`, `zq{motion}`, `{Visual}Q`, `]C` / `[C`, `gQ`, `<C-l>` (clears them all; Visual Studio's Ctrl+L line cut is unbound for it). They are drawn as translucent blocks, and normal-mode commands (`dw`, `x`, `.`, `@q`) repeat at each of them inside nvim. Entering insert with cursors puts a Visual Studio caret on each, so typing lands everywhere as with the other ways; `<Esc>` puts nvim's cursors back on the last typed character. Experimental: tested against a 0.13 nightly, not yet inside Visual Studio. |
+| nvim's own cursors | Neovim nightly only (`:h multicursor`): `Q`, `zq{motion}`, `{Visual}Q`, `]C` / `[C`, `gQ`, `<C-l>` (clears them all; Visual Studio's Ctrl+L line cut is unbound for it). They are drawn as translucent blocks, and normal-mode commands (`dw`, `x`, `.`, `@q`) repeat at each of them inside nvim. Entering insert with cursors puts a Visual Studio caret on each, so typing lands everywhere as with the other ways; `<Esc>` puts nvim's cursors back on the last typed character. Experimental: built against nvim's nightly, whose multicursor API can still change before 0.13 is released; CI runs these suites on nightly as a warning-only job. |
 | Visual Studio's gestures | Ctrl+Alt+click, Shift+Alt+`.` (add the next match), Shift+Alt+`;` (all matches), Shift+Alt+arrows (a column of carets), Alt+drag (box). In normal or visual mode these used to collapse back to one caret; now they start the same insert session. In insert mode they always worked. |
 
 **Whole words.** Started from a plain caret in normal mode, Shift+Alt+`.` and

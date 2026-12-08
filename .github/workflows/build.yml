@@ -64,6 +64,28 @@ jobs:
       - name: Run companion tests
         run: pwsh tests/run-tests.ps1 -NvimPath C:\nvim\nvim-win64\bin\nvim.exe
 
+  # The same suites against Neovim nightly: the only run where the 0.13-only
+  # suites (multicursor, CmdAtom) execute instead of skipping. Nightly is a
+  # moving target, so a failure here is a warning, not a red build - build
+  # does not wait for it. Pin a release and fold it into test once 0.13 ships.
+  test-nightly:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Neovim nightly
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\nvim-win64.zip"
+          Invoke-WebRequest 'https://github.com/neovim/neovim/releases/download/nightly/nvim-win64.zip' -OutFile $zip
+          Expand-Archive $zip -DestinationPath 'C:\nvim'
+          & C:\nvim\nvim-win64\bin\nvim.exe --version | Select-Object -First 1
+
+      - name: Run companion tests
+        run: pwsh tests/run-tests.ps1 -NvimPath C:\nvim\nvim-win64\bin\nvim.exe
+
   # The extension's plain C# (msgpack codec, stream framer, byte/char column
   # mapping, the mirror's line-edit rules), compiled from the same source
   # files into a .NET 8 xunit project. None of it needs Visual Studio. It

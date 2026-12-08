@@ -422,7 +422,7 @@ internal sealed partial class CursorSynchronizer
         // A Ctrl+Alt+click in visual mode has started a multi-caret session
         // by now (vs_carets on its way): it owns the mode and the carets, and
         // the <Esc> or visual_select below would end it and drop them.
-        if (_multiCaretStarting)
+        if (StillStarting())
         {
             return;
         }

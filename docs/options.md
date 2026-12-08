@@ -128,7 +128,7 @@ was read.
 
 | Option | Default | |
 |---|---|---|
-| `vim.g.vsneo_cmdatom` | `true` | Experimental, nvim nightly (0.13) only: `.` takes the change's keys from the `CmdAtom` event instead of the companion's own key log. `false` keeps the key log. No effect on 0.12. See `docs/experiments.md`. |
+| `vim.g.vsneo_cmdatom` | `true` | Experimental, nvim nightly (0.13) only: `.` takes the change's keys from the `CmdAtom` event instead of the companion's own key log. `false` keeps the key log. Read once at startup, after your config. No effect on 0.12. See `docs/experiments.md`. |
 | `vim.g.vsneo_dnd` | `false` | `true` turns every animation and effect off at once: trail, effects, smooth scrolling, beacon, custom cursor, glow, mode line. Just Visual Studio's plain caret. Your other settings are kept and come back when it is off. |
 
 `:VSNeoDnd` toggles it live, `:VSNeoDnd on` / `:VSNeoDnd off` set it. A mapping:

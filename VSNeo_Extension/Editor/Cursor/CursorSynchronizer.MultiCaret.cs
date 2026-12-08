@@ -41,6 +41,7 @@ internal sealed partial class CursorSynchronizer
     private string _heldText = string.Empty;
     private IWpfTextView? _heldView;     // the view the held text was typed in, never another
     private System.Windows.Threading.DispatcherTimer? _heldFlush;
+    private bool _heldForStart;          // held for a gesture's carets: no timer, typed once they are live
 
     // Visual Studio made the carets and nvim was asked into insert: they are
     // held until it arrives, or until the deadline if it never does.
@@ -64,15 +65,46 @@ internal sealed partial class CursorSynchronizer
     /// </summary>
     internal static int TextDrivenDepth;
 
+    /// <summary>
+    /// UI thread. Text-driven from now until the dispatcher is idle: an
+    /// undo's restored carets are reported by the broker after the undo
+    /// returns (seen in the log: vs_carets 30 ms after Exec VSStd97.Undo).
+    /// </summary>
+    internal static void HoldTextDrivenUntilIdle(IWpfTextView view)
+    {
+        TextDrivenDepth++;
+#pragma warning disable VSTHRD001, VSTHRD110
+        view.VisualElement.Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.ContextIdle,
+            new Action(() => TextDrivenDepth--));
+#pragma warning restore VSTHRD001, VSTHRD110
+    }
+
     /// <summary>View property: the per-line selections of a ragged $ block are drawn.</summary>
     internal static readonly object RaggedBlockKey = new object();
+
+    /// <summary>
+    /// UI thread. The gesture start, expired at its deadline wherever it is
+    /// read: when nvim declines vs_carets nothing reports back, no caret
+    /// pass runs, and a flag left set kept every click from reaching nvim.
+    /// </summary>
+    private bool StillStarting()
+    {
+        if (_multiCaretStarting && unchecked(Environment.TickCount - _multiCaretStartDeadline) > 0)
+        {
+            _multiCaretStarting = false;
+            DropGestureTyping();
+        }
+
+        return _multiCaretStarting;
+    }
 
     /// <summary>
     /// UI thread, the key paths. A field read: the user's insert mappings
     /// stand down while several carets are live (InsertKeyDecision), so the
     /// arrows, Home and End move all of them.
     /// </summary>
-    internal bool MultiCaretSessionActive => _multiCaretLive || _multiCaretStarting;
+    internal bool MultiCaretSessionActive => _multiCaretLive || StillStarting();
     private const int Stride = 4;
 
     /// <summary>
@@ -160,6 +192,7 @@ internal sealed partial class CursorSynchronizer
             || (mode != VimMode.Insert && sequence - _multiCaretStartSequence >= 2)))
         {
             _multiCaretStarting = false;
+            DropGestureTyping();
         }
 
         if (mode != VimMode.Insert)
@@ -184,6 +217,10 @@ internal sealed partial class CursorSynchronizer
             // The one caret application insert entry is owed would collapse
             // the carets onto nvim's cursor.
             Interlocked.Exchange(ref _applyOnceInInsert, 0);
+            if (_heldForStart)
+            {
+                FlushHeldTyping(view);
+            }
         }
 
         if (_multiCaretPending != null)
@@ -204,7 +241,7 @@ internal sealed partial class CursorSynchronizer
         ThreadHelper.ThrowIfNotOnUIThread();
         using var perf = Perf.Time("CursorSynchronizer.OnMultiSelectionChanged");
 
-        if (_applying || _placingMultiCarets || _multiCaretLive || _multiCaretStarting
+        if (_applying || _placingMultiCarets || _multiCaretLive || StillStarting()
             || TextDrivenDepth > 0)
         {
             return;
@@ -293,12 +330,12 @@ internal sealed partial class CursorSynchronizer
         }
 
         var snapshot = view.TextSnapshot;
-        bool fresh = session.State.Mode == VimMode.Normal && !_multiCaretStarting && !_multiCaretLive
+        bool fresh = session.State.Mode == VimMode.Normal && !StillStarting() && !_multiCaretLive
             && !broker.HasMultipleSelections && view.Selection.IsEmpty;
         // The session this word started, as long as the primary selection
         // still holds the word: once typed over, the command is Visual
         // Studio's again.
-        bool continuing = !fresh && _caretWord != null && (_multiCaretStarting || _multiCaretLive)
+        bool continuing = !fresh && _caretWord != null && (StillStarting() || _multiCaretLive)
             && broker.PrimarySelection.Extent.SnapshotSpan.GetText() == _caretWord;
         if (!fresh && !continuing)
         {
@@ -326,6 +363,13 @@ internal sealed partial class CursorSynchronizer
             if (all)
             {
                 var starts = WholeWordMatches.All(text, word);
+                if (starts.Count == 0)
+                {
+                    // Every whole word typed over, the primary only inside
+                    // a longer one: Visual Studio's matching then.
+                    return false;
+                }
+
                 int primaryStart = fresh ? caretStart : broker.PrimarySelection.Start.Position.Position;
                 var selections = new List<Selection>(starts.Count);
                 Selection? primary = null;
@@ -408,6 +452,7 @@ internal sealed partial class CursorSynchronizer
             _heldFlush?.Stop();
             _heldText = string.Empty;
             _heldView = null;
+            _heldForStart = false;
         }
     }
 
@@ -532,7 +577,20 @@ internal sealed partial class CursorSynchronizer
     {
         ThreadHelper.ThrowIfNotOnUIThread();
 
-        if (_multiCaretLive || _multiCaretStarting || !ReferenceEquals(view, _activeView))
+        if (!ReferenceEquals(view, _activeView))
+        {
+            return false;
+        }
+
+        // Letters held for a gesture's carets: later ones join them, even
+        // once the mode cache reads Insert, or they would land first.
+        if (_heldForStart && _heldText.Length > 0)
+        {
+            _heldText += text;
+            return true;
+        }
+
+        if (_multiCaretLive || StillStarting())
         {
             return false;
         }
@@ -545,6 +603,10 @@ internal sealed partial class CursorSynchronizer
             return false;
         }
 
+        // The hold is timed from the first letter, not the last: with no
+        // carets coming, a fast typist would otherwise see nothing until
+        // a pause.
+        bool first = _heldText.Length == 0;
         _heldText += text;
         _heldView = view;
         if (_heldFlush == null)
@@ -554,9 +616,45 @@ internal sealed partial class CursorSynchronizer
                 (_, _) => FlushHeldTyping(_activeView), view.VisualElement.Dispatcher);
         }
 
-        _heldFlush.Stop();
-        _heldFlush.Start();
+        if (first)
+        {
+            _heldFlush.Stop();
+            _heldFlush.Start();
+        }
+
         return true;
+    }
+
+    /// <summary>
+    /// UI thread, the key path, outside insert: text typed after a gesture
+    /// (Shift+Alt+;, Ctrl+Alt+click) before nvim has reached insert. Sent to
+    /// nvim it would be inserted once, at nvim's cursor; held, it is typed
+    /// at every caret when the session goes live, and dropped if it never
+    /// does.
+    /// </summary>
+    internal bool TryHoldGestureTyping(IWpfTextView view, string text)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (!StillStarting() || !ReferenceEquals(view, _activeView))
+        {
+            return false;
+        }
+
+        _heldText += text;
+        _heldView = view;
+        _heldForStart = true;
+        return true;
+    }
+
+    private void DropGestureTyping()
+    {
+        if (_heldForStart)
+        {
+            Log.Write("multi-caret: the gesture never reached insert; " + _heldText.Length + " typed chars dropped");
+            _heldText = string.Empty;
+            _heldView = null;
+            _heldForStart = false;
+        }
     }
 
     /// <summary>UI thread. The held typing, at every selection (one when no carets came).</summary>
@@ -570,6 +668,7 @@ internal sealed partial class CursorSynchronizer
         var heldView = _heldView;
         _heldText = string.Empty;
         _heldView = null;
+        _heldForStart = false;
         // Only into the view it was typed in: focus moved on means dropped.
         if (text.Length == 0 || view == null || view.IsClosed || !ReferenceEquals(view, heldView))
         {
@@ -629,7 +728,9 @@ internal sealed partial class CursorSynchronizer
     internal void FlushHeldTypingBeforeKey(IWpfTextView view)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        if (_heldText.Length > 0 && ReferenceEquals(view, _heldView))
+        // Held for a gesture still starting: there are no live carets to
+        // type at yet; the key goes on to nvim and the text waits.
+        if (_heldText.Length > 0 && ReferenceEquals(view, _heldView) && !(_heldForStart && !_multiCaretLive))
         {
             FlushHeldTyping(view);
         }
@@ -654,14 +755,32 @@ internal sealed partial class CursorSynchronizer
             case "<Space>":
                 return TryHoldTyping(view, " ");
             case "<CR>":
-                return TryHoldTyping(view, view.Options.GetNewLineCharacter());
+                return TryHoldTyping(view, LineBreakAtCaret(view));
             case "<BS>":
-                int cut = _heldText.Length >= 2 && char.IsLowSurrogate(_heldText[_heldText.Length - 1]) ? 2 : 1;
+                int cut = _heldText.Length >= 2
+                    && (char.IsLowSurrogate(_heldText[_heldText.Length - 1]) || _heldText.EndsWith("\r\n", StringComparison.Ordinal))
+                    ? 2 : 1;
                 _heldText = _heldText.Substring(0, _heldText.Length - cut);
                 return true;
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// The caret line's own line break (its previous line's on the last
+    /// line), as Visual Studio's Enter copies it; the option only for a
+    /// one-line file.
+    /// </summary>
+    private static string LineBreakAtCaret(IWpfTextView view)
+    {
+        var line = view.Caret.Position.BufferPosition.GetContainingLine();
+        if (line.LineBreakLength == 0 && line.LineNumber > 0)
+        {
+            line = line.Snapshot.GetLineFromLineNumber(line.LineNumber - 1);
+        }
+
+        return line.LineBreakLength > 0 ? line.GetLineBreakText() : view.Options.GetNewLineCharacter();
     }
 
     /// <summary>

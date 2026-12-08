@@ -4655,7 +4655,8 @@ local dr = {
   -- so the key log below (pending, op_start) stands down. The inserted text
   -- still comes from the bracket: an atom's text misses the mirror's writes.
   -- vim.g.vsneo_cmdatom = false keeps the key log on 0.13 as well.
-  atoms = vim.fn.exists('##CmdAtom') == 1 and vim.g.vsneo_cmdatom ~= false,
+  -- Read once, after the rc: the CmdAtom handlers are registered or not here.
+  atoms = vim.fn.exists('##CmdAtom') == 1 and opt('cmdatom') ~= false,
   awaiting = {},      -- 0.13: changes waiting for their CmdAtom, oldest first
   multi_caret = false, -- the insert about to start is a multi-caret session
 }

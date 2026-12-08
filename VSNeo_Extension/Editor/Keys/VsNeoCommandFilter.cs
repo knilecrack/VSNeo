@@ -224,19 +224,8 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
             // Held until the dispatcher is idle: the broker reports the
             // restored carets after the command returns (seen in the log:
             // vs_carets 30 ms after Exec VSStd97.Undo).
-            CursorSynchronizer.TextDrivenDepth++;
-            try
-            {
-                return Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
-            }
-            finally
-            {
-#pragma warning disable VSTHRD001, VSTHRD110
-                _view.VisualElement.Dispatcher.BeginInvoke(
-                    System.Windows.Threading.DispatcherPriority.ContextIdle,
-                    new Action(() => CursorSynchronizer.TextDrivenDepth--));
-#pragma warning restore VSTHRD001, VSTHRD110
-            }
+            CursorSynchronizer.HoldTextDrivenUntilIdle(_view);
+            return Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
         }
 
         // Long command output on screen (MessagePager) takes the keys Visual

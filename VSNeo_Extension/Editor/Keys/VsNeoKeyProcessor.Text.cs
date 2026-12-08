@@ -63,6 +63,14 @@ internal sealed partial class VsNeoKeyProcessor
             return;
         }
 
+        // Typed after a gesture, before nvim reached insert: meant for every
+        // caret, not for nvim as normal-mode keys.
+        if (mode != VimMode.Insert && mode != VimMode.Replace && _cursorSync.TryHoldGestureTyping(_view, args.Text))
+        {
+            args.Handled = true;
+            return;
+        }
+
         // Insert and replace belong to Visual Studio. The typed text reaches
         // nvim through the buffer mirror instead of through the key path.
         if (mode == VimMode.Insert || mode == VimMode.Replace)
@@ -390,6 +398,10 @@ internal sealed partial class VsNeoKeyProcessor
                 }
             };
 
+            // Undo can restore several carets; that is not a gesture - not
+            // inside the undo, the caret move below, or the broker's late
+            // report of them.
+            CursorSynchronizer.HoldTextDrivenUntilIdle(_view);
             _view.TextBuffer.Changed += collect;
             try
             {
@@ -400,22 +412,13 @@ internal sealed partial class VsNeoKeyProcessor
                         return false;
                     }
 
-                    // Undo can restore several carets; that is not a gesture.
-                    CursorSynchronizer.TextDrivenDepth++;
-                    try
+                    if (undo)
                     {
-                        if (undo)
-                        {
-                            history.Undo(1);
-                        }
-                        else
-                        {
-                            history.Redo(1);
-                        }
+                        history.Undo(1);
                     }
-                    finally
+                    else
                     {
-                        CursorSynchronizer.TextDrivenDepth--;
+                        history.Redo(1);
                     }
 
                     return true;

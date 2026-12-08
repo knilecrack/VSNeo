@@ -49,6 +49,9 @@ Non-negotiable corollaries:
   auto-closed `)` and no completion trigger. Space, Enter and Backspace join
   the held text (Enter as a plain line break, no smart indent); any other
   named key or command flushes it first, so nothing typed after runs ahead.
+  Text typed after a Visual Studio gesture, before nvim reaches insert, is
+  held the same way and typed at every caret once the session is live
+  (dropped if it never is), instead of going to nvim as normal-mode keys.
   Replace mode (`R`, `gR`) is not insert: every key - text, `<BS>`, `<CR>`,
   `<Del>`, `<Tab>`, arrows - goes to nvim, which owns the cursor there as in
   visual mode (no caret echo back). Visual Studio's overwrite has none of

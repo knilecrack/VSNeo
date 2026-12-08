@@ -62,6 +62,36 @@ internal sealed partial class VsNeoKeyProcessor
         }
     }
 
+    /// <summary>
+    /// The keys typed so far are the start of a mapping (the which-key
+    /// prefix), and <paramref name="key"/> continues it. Then u and &lt;C-r&gt;
+    /// are that mapping's keys, not Visual Studio's undo and redo: taken as an
+    /// undo, &lt;leader&gt;uS ran an undo, dropped the &lt;leader&gt; and sent a
+    /// lone S, which cleared the line. Cached state only.
+    ///
+    /// Only while nvim still holds the prefix (the cached showcmd is not
+    /// empty): once 'timeoutlen' passes, nvim has run the prefix on its own
+    /// and clears showcmd, and a u sent then would be nvim's own undo - which
+    /// walks the mirror back to its empty start. Then it stays Visual Studio's.
+    /// </summary>
+    private bool ContinuesMapping(NvimSession session, VimMode mode, string key)
+    {
+        if (_whichKeyPrefix.Length == 0 || string.IsNullOrEmpty(session.State.ShowCmd))
+        {
+            return false;
+        }
+
+        try
+        {
+            return session.State.IsKeymapOrPrefix(mode, _whichKeyPrefix + key);
+        }
+        catch (Exception ex)
+        {
+            Infrastructure.Log.Write("mapping lookup failed", ex);
+            return false;
+        }
+    }
+
     // Resolved lazily from the view's property bag, then cached: the bag
     // lookup ran per keystroke. Both popups may legitimately not exist yet
     // (created on first use elsewhere), so only a found one is cached.

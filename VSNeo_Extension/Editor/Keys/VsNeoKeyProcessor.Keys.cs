@@ -216,7 +216,8 @@ internal sealed partial class VsNeoKeyProcessor
         // Ctrl+R is redo, performed Visual Studio-side like u (see TextInput):
         // nvim's redo tree mirrors its undo tree, and neither is authoritative.
         if (InsertKeyDecision.ShouldRedo(
-            mode, args.Key == Key.R && Keyboard.Modifiers == ModifierKeys.Control))
+            mode, args.Key == Key.R && Keyboard.Modifiers == ModifierKeys.Control)
+            && !ContinuesMapping(session, mode, "<C-r>"))
         {
             Log.Key("  -> redo (VS-side)");
             ResetWhichKey();

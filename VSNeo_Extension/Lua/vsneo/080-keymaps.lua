@@ -121,6 +121,16 @@ vim.api.nvim_create_autocmd('BufEnter', {
   callback = send_keymaps,
 })
 
+-- LazyVim requires its keymaps file on VeryLazy (and plugins add theirs on
+-- LazyLoad): no SourcePost, no BufEnter, so the table the key path reads
+-- missed them until the next document switch - and with them the <leader>
+-- prefixes that keep u from being taken as Visual Studio's undo.
+vim.api.nvim_create_autocmd('User', {
+  group = group,
+  pattern = { 'VeryLazy', 'LazyLoad' },
+  callback = function() vim.schedule(send_keymaps) end,
+})
+
 _G.vsneo.keymaps_refresh = function()
   refreshed_claims = {}
   for _, m in ipairs(vim.api.nvim_get_keymap('i')) do

@@ -63,33 +63,29 @@ internal sealed partial class VsNeoKeyProcessor
     }
 
     /// <summary>
-    /// The keys typed so far are the start of a mapping (the which-key
-    /// prefix), and <paramref name="key"/> continues it. Then u and &lt;C-r&gt;
-    /// are that mapping's keys, not Visual Studio's undo and redo: taken as an
-    /// undo, &lt;leader&gt;uS ran an undo, dropped the &lt;leader&gt; and sent a
-    /// lone S, which cleared the line. Cached state only.
-    ///
-    /// Only while nvim still holds the prefix (the cached showcmd is not
-    /// empty): once 'timeoutlen' passes, nvim has run the prefix on its own
-    /// and clears showcmd, and a u sent then would be nvim's own undo - which
-    /// walks the mirror back to its empty start. Then it stays Visual Studio's.
+    /// Whether u / &lt;C-r&gt; belongs to nvim rather than Visual Studio's undo
+    /// (see InsertKeyDecision.UndoKeyGoesToNvim). Taken as an undo after
+    /// &lt;leader&gt;, &lt;leader&gt;uS ran an undo and sent a lone S, which
+    /// cleared the line; after r, ru undid instead of replacing. Cached state
+    /// only: the showcmd cache and the which-key prefix.
     /// </summary>
-    private bool ContinuesMapping(NvimSession session, VimMode mode, string key)
+    private bool UndoKeyGoesToNvim(NvimSession session, VimMode mode, string key)
     {
-        if (_whichKeyPrefix.Length == 0 || string.IsNullOrEmpty(session.State.ShowCmd))
+        bool continuesMapping = false;
+        if (_whichKeyPrefix.Length > 0)
         {
-            return false;
+            try
+            {
+                continuesMapping = session.State.IsKeymapOrPrefix(mode, _whichKeyPrefix + key);
+            }
+            catch (Exception ex)
+            {
+                Infrastructure.Log.Write("mapping lookup failed", ex);
+            }
         }
 
-        try
-        {
-            return session.State.IsKeymapOrPrefix(mode, _whichKeyPrefix + key);
-        }
-        catch (Exception ex)
-        {
-            Infrastructure.Log.Write("mapping lookup failed", ex);
-            return false;
-        }
+        return InsertKeyDecision.UndoKeyGoesToNvim(
+            _ctrlOPending, !string.IsNullOrEmpty(session.State.ShowCmd), continuesMapping);
     }
 
     // Resolved lazily from the view's property bag, then cached: the bag

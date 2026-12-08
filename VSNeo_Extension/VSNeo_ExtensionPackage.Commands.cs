@@ -243,6 +243,12 @@ public sealed partial class VSNeo_ExtensionPackage
         {
             ["Edit.GoToDefinition"] = VSConstants.VSStd97CmdID.GotoDefn,
             ["Edit.GoToDeclaration"] = VSConstants.VSStd97CmdID.GotoDecl,
+            // nvim's u, <C-r>, U, g-, g+, :undo, :redo land here (the companion
+            // maps them so nvim's own undo tree never runs). Through DTE, Edit.Undo
+            // reported "not available" and a stray u did nothing; the view's own
+            // chain is the route Ctrl+Z takes.
+            ["Edit.Undo"] = VSConstants.VSStd97CmdID.Undo,
+            ["Edit.Redo"] = VSConstants.VSStd97CmdID.Redo,
         };
 
     private static bool TryExecOnActiveView(VSConstants.VSStd97CmdID id)

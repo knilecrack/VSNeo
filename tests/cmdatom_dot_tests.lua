@@ -130,5 +130,15 @@ req('nvim_input', '<Esc>ggcwQ<Esc>'); settle()
 keys('G0.')
 eq(req('nvim_buf_get_lines', 0, -2, -1, false)[1], 'Q bar', 'a refused session keeps its atom from the next change')
 
+-- '.' inside the macro that made the change: its atom comes only when the
+-- macro ends, so the key log logged during it stands in
+scene({ 'foo 1', 'foo 2', 'foo 3', 'foo 4' })
+lua("vim.fn.setreg('/', 'foo')")
+keys('qq'); keys('cgn'); vs_type('bar'); keys('<Esc>'); keys('n.'); keys('q')
+eq(all(), 'bar 1|bar 2|foo 3|foo 4', 'recording: cgn then . changed two')
+req('nvim_win_set_cursor', 0, { 2, 4 })
+keys('@q')
+eq(all(), 'bar 1|bar 2|bar 3|bar 4', "@q: the '.' inside the macro repeats too")
+
 vim.fn.jobstop(chan)
 print('cmdatom_dot_tests: ALL OK')

@@ -4671,7 +4671,9 @@ local function dr_is_visual(mode)
 end
 
 vim.on_key(function(key)
-  if dr.replaying or dr.atoms then return end
+  -- On 0.13 the key log runs only inside a macro: its CmdAtoms arrive when
+  -- the macro ends, too late for a '.' inside the same macro.
+  if dr.replaying or (dr.atoms and vim.fn.reg_executing() == '') then return end
   local mode = vim.api.nvim_get_mode().mode
   if mode:sub(1, 1) == 'n' or dr_is_visual(mode) then
     dr.pending[#dr.pending + 1] = key
@@ -4845,12 +4847,17 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       dr.entry = ins_begin()
       -- keys false: the CmdAtom that ends this session will name them.
       local keys = false
+      local fallback = nil
       if resumed then
         keys = 'i'
       elseif not dr.atoms then
         keys = dr_change_keys()
+      elseif vim.fn.reg_executing() ~= '' then
+        -- Still queued for its atom, which keeps the pairing in order; the
+        -- logged keys stand in until it comes (a '.' later in the macro).
+        fallback = dr_change_keys()
       end
-      dr.candidate = { keys = keys, visual = dr.visual or dr_is_visual(old),
+      dr.candidate = { keys = keys, visual = dr.visual or dr_is_visual(old), fallback = fallback,
         multi_caret = dr.multi_caret, scripted = dr.multi_caret, resumed = resumed }
       dr.pending = {}
       dr.op_start = nil
@@ -4867,13 +4874,14 @@ vim.api.nvim_create_autocmd('ModeChanged', {
       -- carries on after leaving (imap <F5> <Esc>dd), whatever it does next
       -- must find the change already recorded, with the tick it left behind.
       local text, why = ins_end(entry)
-      if candidate.resumed and text == '' then return end  -- nothing typed after the <C-o>
-      -- The fan-out waits for the real leave, never an i_CTRL-O.
-      local multi = nil
-      if new:sub(1, 3) ~= 'niI' then
-        multi = dr_multi
-        dr_multi = nil  -- one-shot, replayed or not
+      local multi = dr_multi
+      dr_multi = nil  -- one-shot, replayed or not
+      if multi ~= nil and (candidate.resumed or new:sub(1, 3) == 'niI') then
+        -- Split by an i_CTRL-O, the change is two: neither is the one armed.
+        multi = nil
+        vim.api.nvim_echo({ { 'multi-edit: cancelled (the change used <C-o>)', 'WarningMsg' } }, true, {})
       end
+      if candidate.resumed and text == '' then return end  -- nothing typed after the <C-o>
       local ok, tick = pcall(vim.api.nvim_buf_get_changedtick, entry.buf)
       if not ok then
         dr.change = nil
@@ -4911,7 +4919,7 @@ vim.api.nvim_create_autocmd('ModeChanged', {
         return
       end
       local change = { buf = entry.buf, tick = tick, keys = candidate.keys or nil, text = text,
-        awaiting = candidate.keys == false }
+        awaiting = candidate.keys == false, fallback = candidate.fallback }
       dr.change = change
       if change.awaiting then
         table.insert(dr.awaiting, change)
@@ -5093,6 +5101,12 @@ vim.keymap.set('n', '.', function()
     -- macro holds both. Running the event loop delivers it; typeahead is
     -- not consumed by the wait.
     vim.wait(50, function() return not change.awaiting end, 1)
+  end
+  if current and change.awaiting and change.fallback ~= nil then
+    -- Inside the macro that made the change: its atom comes at the end.
+    dr_replay({ keys = change.fallback, text = change.text }, vim.v.count1)
+    change.tick = vim.api.nvim_buf_get_changedtick(0)
+    return
   end
   if current and change.awaiting then
     vim.api.nvim_echo({ { 'dot-repeat: the last change is still being recorded', 'WarningMsg' } }, true, {})

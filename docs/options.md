@@ -637,10 +637,19 @@ Studio's view),
 `foldmethod=manual`, `foldlevel=99`, `inccommand=''`, and
 `g:snacks_scroll=false` / `g:minianimate_disable=true` (scroll animation
 plugins move nvim's own window step by step; Visual Studio animates scrolls
-itself, see `vsneo_scroll_animation_length`). `filetype plugin
+itself, see `vsneo_scroll_animation_length`; snacks' scroll module is also
+disabled once loaded, so a custom `scroll.filter` cannot bring it back).
+`filetype plugin
 indent on` is set, and `clipboard=unnamedplus` when a clipboard is
 available, so yanks and Visual Studio's clipboard are one. `:w` is routed
 to Visual Studio's save (a `BufWriteCmd`), so nvim never writes the file.
+
+Scroll plugins that remap `<C-d>`, `<C-u>`, `<C-e>` or `zz` and step the
+window on a timer - neoscroll.nvim, cinnamon.nvim, vim-smoothie - have no
+switch to force off, and fight the view the same way: `<C-d>` moves the
+cursor half a page while the view moves a line or two. Keep them out of
+VSNeo with `cond = not vim.g.vsneo` in their plugin spec (lazy.nvim), or
+an `if not vim.g.vsneo` around their setup.
 
 Messages and showcmd appear in Visual Studio's status bar, right of the mode
 badge; a message of several lines is joined onto that row (hover it for the

@@ -54,7 +54,29 @@ if (Get-Process devenv -ErrorAction SilentlyContinue) {
   throw 'Visual Studio is running. Close every instance first - VSIXInstaller cannot replace a loaded extension.'
 }
 
+$vsixId = ([xml](Get-Content (Join-Path $PSScriptRoot 'VSNeo_Extension\source.extension.vsixmanifest') -Raw)).PackageManifest.Metadata.Identity.Id
+
+# The VSNeo version an instance has installed, or nothing.
+function Get-InstalledVersion($instanceId) {
+  Get-ChildItem "$env:LOCALAPPDATA\Microsoft\VisualStudio\*_$instanceId\Extensions\*\extension.vsixmanifest" -ErrorAction SilentlyContinue |
+    ForEach-Object { ([xml](Get-Content $_.FullName -Raw)).PackageManifest.Metadata.Identity } |
+    Where-Object { $_.Id -eq $vsixId } |
+    ForEach-Object { [version]$_.Version } |
+    Sort-Object -Descending | Select-Object -First 1
+}
+
 if (-not $NoBuild) {
+  # BumpVersion.ps1 counts per checkout, so a build from another worktree may
+  # have installed a higher version, which VSIXInstaller will not replace.
+  # Start counting from the highest one installed.
+  $statePath = Join-Path $PSScriptRoot 'VSNeo_Extension\obj\vsix-version.txt'
+  $versions = @($instances | ForEach-Object { Get-InstalledVersion $_.instanceId })
+  if (Test-Path $statePath) { $versions += [version](Get-Content $statePath -Raw).Trim() }
+  if ($versions) {
+    New-Item -ItemType Directory -Force (Split-Path $statePath) | Out-Null
+    Set-Content $statePath ($versions | Sort-Object -Descending | Select-Object -First 1).ToString() -NoNewline
+  }
+
   $msbuild = & $vswhere -latest -prerelease -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' |
     Select-Object -First 1
   if (-not $msbuild) { throw 'MSBuild not found - install the Visual Studio extension development workload.' }
@@ -69,7 +91,8 @@ if (-not (Test-Path $vsix)) { throw "No VSIX at $vsix - build first (drop -NoBui
 # The built manifest carries the version this build actually stamped (the
 # source manifest is the last released version).
 $manifest = [xml](Get-Content (Join-Path $PSScriptRoot "VSNeo_Extension\bin\$Configuration\net472\extension.vsixmanifest"))
-Write-Host "VSNeo $($manifest.PackageManifest.Metadata.Identity.Version) ($Configuration)"
+$built = [version]$manifest.PackageManifest.Metadata.Identity.Version
+Write-Host "VSNeo $built ($Configuration)"
 
 foreach ($vs in $instances) {
   $ide = Join-Path $vs.installationPath 'Common7\IDE'
@@ -77,9 +100,14 @@ foreach ($vs in $instances) {
 
   $p = Start-Process (Join-Path $ide 'VSIXInstaller.exe') -Wait -PassThru `
          -ArgumentList '/quiet', "/instanceIds:$($vs.instanceId)", "`"$vsix`""
-  # 1001: this exact version is already installed - still counts as installed.
+  # 1001: this version or a higher one is already installed. Only the first
+  # counts as installed.
   if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 1001) {
     throw "VSIXInstaller failed with exit code $($p.ExitCode); see the dd_VSIXInstaller_*.log files in $env:TEMP."
+  }
+  $installed = Get-InstalledVersion $vs.instanceId
+  if ($p.ExitCode -eq 1001 -and $installed -ne $built) {
+    throw "Not installed: $($vs.displayName) keeps VSNeo $installed, which $built does not replace. Run again without -NoBuild."
   }
 
   Start-Process (Join-Path $ide 'devenv.exe') -ArgumentList '/updateconfiguration' -Wait

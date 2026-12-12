@@ -18,11 +18,11 @@ public sealed partial class VSNeo_ExtensionPackage
         string configured = VSNeoSettings.NeovimPath;
         if (!string.IsNullOrWhiteSpace(configured))
         {
-            return configured.Trim();
+            return NvimLaunch.ResolveExecutable(configured);
         }
 
         string? environment = Environment.GetEnvironmentVariable("VSNEO_NVIM_PATH");
-        return string.IsNullOrWhiteSpace(environment) ? "nvim.exe" : environment.Trim();
+        return string.IsNullOrWhiteSpace(environment) ? "nvim.exe" : NvimLaunch.ResolveExecutable(environment!);
     }
 
     /// <summary>

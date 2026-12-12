@@ -1340,11 +1340,14 @@ _G.vsneo = {
   -- It owns the file, so nvim's 'modified' - %m, plugins - follows it.
   -- Setting the option from here fires no BufModifiedSet, so it is fired
   -- by hand when the flag really moves: %m and plugins refresh on it.
+  -- 0.13 removed the event; there the option set fires OptionSet itself.
   set_modified = function(buf, modified)
     if buf == 0 then buf = vim.api.nvim_get_current_buf() end
     if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].modified == modified then return end
     vim.bo[buf].modified = modified
-    vim.api.nvim_exec_autocmds('BufModifiedSet', { buffer = buf, modeline = false })
+    if vim.fn.exists('##BufModifiedSet') == 1 then
+      vim.api.nvim_exec_autocmds('BufModifiedSet', { buffer = buf, modeline = false })
+    end
   end,
 
   -- Register contents for the peek popup (PeekPopup.cs), as
@@ -4338,18 +4341,22 @@ function statusline.push()
   end)
 end
 
-vim.api.nvim_create_autocmd({
-  'CursorMoved', 'CursorMovedI', 'ModeChanged', 'BufEnter', 'BufModifiedSet',
+local statusline_events = {
+  'CursorMoved', 'CursorMovedI', 'ModeChanged', 'BufEnter',
   'BufWritePost', 'RecordingEnter', 'RecordingLeave', 'WinResized', 'DiagnosticChanged',
-}, {
+}
+-- Before 0.13 a save clears 'modified' without OptionSet; only this hears it.
+if vim.fn.exists('##BufModifiedSet') == 1 then table.insert(statusline_events, 'BufModifiedSet') end
+vim.api.nvim_create_autocmd(statusline_events, {
   group = group,
   callback = statusline.push,
 })
 
--- A live ':set statusline=...' moves nothing else.
+-- A live ':set statusline=...' moves nothing else. 'modified' is how %m
+-- hears of a save (BufModifiedSet before 0.13, which removed it).
 vim.api.nvim_create_autocmd('OptionSet', {
   group = group,
-  pattern = 'statusline',
+  pattern = { 'statusline', 'modified' },
   callback = statusline.push,
 })
 

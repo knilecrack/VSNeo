@@ -146,18 +146,22 @@ function statusline.push()
   end)
 end
 
-vim.api.nvim_create_autocmd({
-  'CursorMoved', 'CursorMovedI', 'ModeChanged', 'BufEnter', 'BufModifiedSet',
+local statusline_events = {
+  'CursorMoved', 'CursorMovedI', 'ModeChanged', 'BufEnter',
   'BufWritePost', 'RecordingEnter', 'RecordingLeave', 'WinResized', 'DiagnosticChanged',
-}, {
+}
+-- Before 0.13 a save clears 'modified' without OptionSet; only this hears it.
+if vim.fn.exists('##BufModifiedSet') == 1 then table.insert(statusline_events, 'BufModifiedSet') end
+vim.api.nvim_create_autocmd(statusline_events, {
   group = group,
   callback = statusline.push,
 })
 
--- A live ':set statusline=...' moves nothing else.
+-- A live ':set statusline=...' moves nothing else. 'modified' is how %m
+-- hears of a save (BufModifiedSet before 0.13, which removed it).
 vim.api.nvim_create_autocmd('OptionSet', {
   group = group,
-  pattern = 'statusline',
+  pattern = { 'statusline', 'modified' },
   callback = statusline.push,
 })
 

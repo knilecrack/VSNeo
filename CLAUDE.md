@@ -94,6 +94,7 @@ every consumer.
                                  the handshake and version gate, Notifications.cs the message switchboard,
                                  Input.cs the key path and its replay hold
       Nvim/NvimProtocol.cs       the rpcnotify/rpcrequest contract version (checked after load)
+      Nvim/NvimVersionSupport.cs  refused / warned about / tested nvim versions, pure, unit-tested; in step with build.yml
       Nvim/NvimLaunch.cs         nvim's arguments and config directory (NVIM_APPNAME/XDG_CONFIG_HOME), pure, unit-tested
       Nvim/KeymapCatalog.cs      pushed mapping tables + which-key prefix matching, pure, unit-tested
       Nvim/PromptState.cs        ext_cmdline/ext_messages/ext_popupmenu state + the pager, unit-tested

@@ -105,7 +105,8 @@ nearly verbatim via `:Vsc`. Where VSNeo differs:
 ## Requirements
 
 - Windows, Visual Studio 2022 **17.14+** or Visual Studio 2026.
-- [Neovim](https://neovim.io) **0.10+** (developed against 0.12):
+- [Neovim](https://neovim.io) **0.11+**, tested against **0.12** and **0.13** (other
+  versions and nightly builds start with a warning):
   `nvim.exe` on `PATH`, `VSNEO_NVIM_PATH`, or Tools > Options > VSNeo > Neovim
   path.
 

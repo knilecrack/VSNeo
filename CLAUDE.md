@@ -784,7 +784,9 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   wire ahead of the request) sends their positions as `vsneo_multi_carets`.
   Not every command has cascaded by then. nvim holds `o`/`O` and linewise
   changes (`cc`, `S`, `Vc`, `cj`) back until a key is typed, and Visual
-  Studio's typing is none, so `mc_nudge` feeds `X<BS>`. With a count (`3s`,
+  Studio's typing is none, so `mc_nudge` types an `X` and
+  takes it out with an edit (a `<BS>` joins lines where `cj` or `cip` left
+  several cursors on one spot). With a count (`3s`,
   `2cw`, `3A`) it waits for `<Esc>`: the insert stays at the main cursor and
   says so. `<Esc>gi` does not force it (tried: the atoms merge and the other
   cursors are skipped). At `<Esc>` 0.13 then reports `n:i`, `i:n` for a

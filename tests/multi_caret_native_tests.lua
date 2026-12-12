@@ -175,7 +175,53 @@ for i = 1, 70 do many[i] = 'foo bar' end
 same('cw at 70 cursors', many, { 1, 0 }, { ('Qj'):rep(69) }, 'cw')
 if #vim.split(cursors(), ',') ~= 69 then fail('70 cursors: ' .. #vim.split(cursors(), ',') .. ' came back') end
 
+-- linewise changes that leave several cursors on one line
+local para = { '  l1 a', '  l2 b', '  l3 c', '  l4 d', '', '  l6 e', '  l7 f' }
+for _, case in ipairs({ { 'Qj', 'cj' }, { 'Qj', 'Vjc' }, { 'QjQj', 'ck' }, { 'Qj', 'c}' }, { 'Q2jQ2j', 'cip' },
+  { 'Qj', 'cip' }, { 'QjQj', 'cip' }, { 'Qj', 'cG' }, { 'QjQj', 'cj' }, { 'QG', 'cgg' } }) do
+  same(case[1] .. ' ' .. case[2], para, { 1, 2 }, { case[1] }, case[2], 'vim.bo.autoindent = true')
+end
+-- left again with nothing typed: no indent stays behind
+for _, key in ipairs({ 'cc', 'S', 'o', 'O', 'cj' }) do
+  for _, child_ in ipairs({ native, vsneo }) do
+    child_.scene({ '  a b', '  a b', '  c d', 'end' }, 1, 2, 'vim.bo.autoindent = true')
+    child_.keys('Qj'); child_.keys(key); child_.keys('<Esc>')
+  end
+  if show(native.lines()) ~= show(vsneo.lines()) then
+    fail(key .. '<Esc>: nvim ' .. show(native.lines()) .. ', VSNeo ' .. show(vsneo.lines()))
+  end
+end
+
+-- A burst that leaves insert at once, or types on: the nudge's character never stays.
+for _, burst in ipairs({ 'o<Esc>', 'cc<Esc>', 'cip<Esc>', 'cj<Esc>', 'o<Esc>o<Esc>', 'cc<Esc>j' }) do
+  vsneo.scene(para, 1, 2, 'vim.bo.autoindent = true')
+  vsneo.keys('Qj'); vsneo.keys(burst); vsneo.keys('<Esc>')
+  if show(vsneo.lines()):find('X') then fail(burst .. ' left the nudge behind: ' .. show(vsneo.lines())) end
+end
+
+-- two inserts in one burst: the second nudge must not take the first one's
+-- zeroed 'textwidth' for the user's
+vsneo.scene({ 'one', 'two', 'end' }, 1, 0, 'vim.bo.textwidth = 72')
+vsneo.keys('Qj'); vsneo.keys('oab<Esc>o'); vsneo.keys('<Esc>')
+if vsneo.lua('return vim.bo.textwidth') ~= 72 then fail('textwidth lost in a burst') end
+vsneo.lua('vim.bo.textwidth = 0')
+
+-- back from a counted i_CTRL-O motion: the count is the motion's, the carets stay
+vsneo.scene({ 'foo bar', 'foo bar', 'foo bar' }, 1, 0)
+vsneo.keys('QjQj'); vsneo.keys('i'); vs_type('X')
+vsneo.lua('_G.sent, _G.msgs = {}, {}')
+vsneo.keys('<C-o>2l'); vs_type('Y'); vsneo.keys('<Esc>')
+if show(vsneo.lines()) ~= 'XfoY bar|XfoY bar|XfoY bar' and msgs() ~= '' then
+  fail('<C-o>2l: ' .. show(vsneo.lines()) .. ' ' .. msgs())
+end
+if #vsneo.lines()[1] ~= 9 or #vsneo.lines()[2] ~= 9 or #vsneo.lines()[3] ~= 9 then
+  fail('<C-o>2l: not typed at every caret: ' .. show(vsneo.lines()))
+end
+
 -- a block at every cursor
+same('two blocks on one line, the later one splitting a tab before the first',
+  { 'abcdefghijklmnop', '\tABCDEFGHIJ' }, { 1, 2 }, { 'Q8l', '<C-v>', 'jl' }, 'I')
+same('the same with c', { 'abcdefghijklmnop', '\tABCDEFGHIJ' }, { 1, 2 }, { 'Q8l', '<C-v>', 'jl' }, 'c')
 for _, key in ipairs({ 'I', 'A', 'c' }) do
   same('block ' .. key .. ' at every cursor', three, { 1, 4 }, { 'Q2jQ2j', '<C-v>', 'l' }, key)
   same('two-line block ' .. key .. ' at every cursor', three, { 1, 1 }, { 'Q2jQ2j', '<C-v>', 'jl' }, key)

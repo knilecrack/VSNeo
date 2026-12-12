@@ -753,6 +753,13 @@ internal sealed partial class CursorSynchronizer
     internal bool TryHoldKey(IWpfTextView view, string key)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        if (_heldForStart)
+        {
+            // Drops text held past the deadline; without it a gesture nvim
+            // never answered went on taking these keys.
+            StillStarting();
+        }
+
         if (_heldText.Length == 0)
         {
             return key switch

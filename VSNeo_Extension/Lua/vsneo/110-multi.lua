@@ -309,7 +309,7 @@ end
   -- spaces, or at every line's end after $; c deletes the block and inserts
   -- in its place, skipping the same short lines as I. With nvim's own cursors
   -- every cursor's block takes part.
-  local function block_spans(key, v, c, to_eol, splits)
+  local function block_edges(v, c)
     local first_line, last_line = math.min(v[2], c[2]), math.max(v[2], c[2])
     -- The block's columns, from its two corners: each corner character's
     -- first and last display column.
@@ -330,9 +330,16 @@ end
     local cl, cr = corner(c)
     local left, right = math.min(vl, cl), math.max(vr, cr)
 
+    return { first = first_line, last = last_line, left = left, right = right }
+  end
+
+  -- On the lines as split_tabs left them, for every block: a block measured
+  -- before another one split a tab ahead of it had its bytes shifted.
+  local function block_spans(key, edges, to_eol, splits)
+    local first_line, last_line, left, right = edges.first, edges.last, edges.left, edges.right
     local flat, deleted = {}, {}
     for lnum = first_line, last_line do
-      local line = split_tabs(splits, lnum, left, right, key, to_eol)
+      local line = splits.lines[lnum]
       local first, after, width = block_span(line, left, right)
       -- A line ending right where the block starts (an empty line under a
       -- column-1 block included) still takes I's and c's text, at its end:
@@ -365,8 +372,15 @@ end
     local to_eol = vim.fn.getcurpos()[5] == vim.v.maxcol
     local spans, deleted, one_line = {}, nil, false
     local splits = { lines = {} }
+    local blocks = {}
     for i, b in ipairs(selected_blocks()) do
-      local part, text, single = block_spans(key, b[1], b[2], to_eol, splits)
+      blocks[i] = block_edges(b[1], b[2])
+      for lnum = blocks[i].first, blocks[i].last do
+        split_tabs(splits, lnum, blocks[i].left, blocks[i].right, key, to_eol)
+      end
+    end
+    for i, edges in ipairs(blocks) do
+      local part, text, single = block_spans(key, edges, to_eol, splits)
       if i == 1 then deleted, one_line = text, single end   -- the registers are the cursor's own
       for k = 1, #part, 4 do
         spans[#spans + 1] = { part[k], part[k + 1], part[k + 2], part[k + 3], first = i == 1 and k == 1 }
@@ -491,29 +505,111 @@ end
   end
   _G.vsneo.send_mcursors = send_mcursors   -- tests
 
-  -- Types one character and takes it back, then calls on: nvim runs a command
-  -- it was holding back at its other cursors. Untyped keys ('n'), so a macro
-  -- being recorded does not get them. 'textwidth' is off meanwhile: the
-  -- character must not wrap a long line.
-  local mc_nudge_done = nil
+  -- Every place nvim has a cursor, its own included, once each and from the
+  -- bottom up, so an edit at one leaves the others' positions good.
+  local function mc_positions(ns)
+    local cur = vim.api.nvim_win_get_cursor(0)
+    local all = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {})
+    all[#all + 1] = { 0, cur[1] - 1, cur[2] }
+    table.sort(all, function(a, b) return a[2] > b[2] or (a[2] == b[2] and a[3] > b[3]) end)
+    local out = {}
+    for _, m in ipairs(all) do
+      local last = out[#out]
+      if last == nil or last[2] ~= m[2] or last[3] ~= m[3] then out[#out + 1] = m end
+    end
+    return out
+  end
+
+  -- Types one character and takes it out again, then calls on: nvim runs a
+  -- command it was holding back at its other cursors. Untyped ('n'), so a
+  -- macro being recorded does not get it. Taken out by an edit, not a <BS>:
+  -- where the change left several cursors on one spot (cj, cip), the <BS>
+  -- ran more often than the character was typed and joined lines.
+  -- 'textwidth' is off meanwhile: the character must not wrap a long line.
+  local mc_nudge_restore, mc_nudge_on = nil, nil
   local function mc_nudge(on)
+    if mc_nudge_restore ~= nil then return end   -- one is on its way (o..<Esc>o in one burst)
     local buf, tw, wm = vim.api.nvim_get_current_buf(), vim.bo.textwidth, vim.bo.wrapmargin
     if tw ~= 0 then vim.bo.textwidth = 0 end
     if wm ~= 0 then vim.bo.wrapmargin = 0 end
-    mc_nudge_done = function()
+    mc_nudge_restore = function()
+      mc_nudge_restore = nil
       if vim.api.nvim_buf_is_valid(buf) then
         if tw ~= 0 then vim.bo[buf].textwidth = tw end
         if wm ~= 0 then vim.bo[buf].wrapmargin = wm end
       end
-      on()
     end
-    vim.api.nvim_feedkeys(vim.keycode('X<BS><Cmd>lua vsneo.mc_nudged()<CR>'), 'ni', false)
+    mc_nudge_on = on
+    vim.api.nvim_feedkeys(vim.keycode('X<Cmd>lua vsneo.mc_nudged()<CR>'), 'ni', false)
   end
+  -- Run by the key behind the character: the cascade is done by then, and
+  -- nothing typed since (a fast <Esc>) has run yet.
   function _G.vsneo.mc_nudged()
-    local done = mc_nudge_done
-    mc_nudge_done = nil
-    if done then vim.schedule(done) end   -- the cascade of the last key runs first
+    if mc_nudge_restore == nil then return end
+    mc_nudge_restore()
+    mc_nudge_on()
   end
+  -- With nvim's cursors set aside (ns), or it repeats the edit at each of
+  -- them. The character also tells which cursors still stand somewhere: where
+  -- linewise changes overlapped, one of them deleted the line the main cursor
+  -- was on (Qj then cj), and nvim left that one on whatever came next. A
+  -- cursor without the character goes; the main one moves to one that has it.
+  -- True when it moved.
+  local function mc_take_out_nudge(ns)
+    local main_lost = false
+    for _, m in ipairs(mc_positions(ns)) do
+      local id, row, col = m[1], m[2], m[3]
+      local line = vim.api.nvim_buf_get_lines(0, row, row + 1, false)[1] or ''
+      if col > 0 and line:sub(col, col) == 'X' then
+        vim.api.nvim_buf_set_text(0, row, col - 1, row, col, { '' })
+      elseif id == 0 then
+        main_lost = true
+      else
+        vim.api.nvim_buf_del_extmark(0, ns, id)
+      end
+    end
+    if not main_lost then return false end
+    local left = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {})
+    local to = left[#left]
+    if to == nil then return false end
+    vim.api.nvim_win_set_cursor(0, { to[2] + 1, to[3] })
+    return true
+  end
+
+  -- The indent of lines opened or emptied with a nudge, {extmark} per line:
+  -- nvim drops an autoindent nothing was typed after (cc<Esc>), but the nudge
+  -- was typing to it. Before insert is left, so it is part of the same undo.
+  local mc_indent_ns = vim.api.nvim_create_namespace('vsneo_mcursor_indent')
+  local mc_indents = nil
+  local function mc_note_indents(ns)
+    local buf = vim.api.nvim_get_current_buf()
+    mc_indents = { buf = buf }
+    for _, m in ipairs(mc_positions(ns)) do
+      local line = vim.api.nvim_buf_get_lines(buf, m[2], m[2] + 1, false)[1] or ''
+      if line:match('^%s+$') and vim.bo.autoindent then
+        mc_indents[vim.api.nvim_buf_set_extmark(buf, mc_indent_ns, m[2], 0, { right_gravity = false })] = line
+      end
+    end
+  end
+  local function mc_drop_indents()
+    local noted = mc_indents
+    mc_indents = nil
+    if noted == nil or not vim.api.nvim_buf_is_valid(noted.buf) then return end
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(noted.buf, mc_indent_ns, 0, -1, {})) do
+      local line = vim.api.nvim_buf_get_lines(noted.buf, m[2], m[2] + 1, false)[1]
+      if line ~= nil and line == noted[m[1]] then
+        vim.api.nvim_buf_set_text(noted.buf, m[2], 0, m[2], #line, { '' })
+      end
+    end
+    vim.api.nvim_buf_clear_namespace(noted.buf, mc_indent_ns, 0, -1)
+  end
+  vim.api.nvim_create_autocmd('InsertLeavePre', {
+    group = group,
+    callback = function()
+      mc_drop_indents()
+      if mc_nudge_restore ~= nil then mc_nudge_restore() end   -- its keys never ran
+    end,
+  })
 
   local mc_last_key = ''   -- the last normal-mode key: which command entered insert
 
@@ -523,7 +619,9 @@ end
     if not ns then return end
     local buf = vim.api.nvim_get_current_buf()
     local marks = vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})
-    if #marks == 0 then return end
+    -- After a nudge even with none left (cip with every cursor in the one
+    -- paragraph merges them): its character has to go.
+    if #marks == 0 and not nudged then return end
 
     if not carets_from_vsneo and (count or 0) == 0 and not nudged then
       -- Held back until a key is typed: o and O, and a linewise change, which
@@ -543,6 +641,12 @@ end
     end
     vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
     mc_restore_buf = buf
+    local moved = false
+    if nudged then
+      moved = mc_take_out_nudge(mc_keep_ns)
+      mc_note_indents(mc_keep_ns)
+      marks = vim.api.nvim_buf_get_extmarks(buf, mc_keep_ns, 0, -1, {})
+    end
     -- nvim 0.13 enters insert a second time on the way out of a session that
     -- began with cursors (n:i, then i:n): the same session to '.' and macros.
     if dr.candidate ~= nil then dr.candidate.cursors = true end
@@ -569,7 +673,7 @@ end
         primary = #flat / 4 - 1   -- a cursor on the primary's spot: the primary
       end
     end
-    if #flat >= 8 then   -- else only the primary is left: plain insert
+    if #flat >= 8 or moved then   -- else only the primary is left: plain insert
       -- '.' cannot repeat typing it never saw (begin_multi_carets). This runs
       -- scheduled, after 090-dot.lua built the session's candidate: mark that
       -- one, not dr.multi_caret, which the next insert would pick up.
@@ -586,6 +690,8 @@ end
     -- Scheduled: the cascade of the insert-entering command runs first.
     callback = function()
       local count = vim.v.count   -- the entering command's own, 2 for c2l too
+      -- Back from an i_CTRL-O motion (<C-o>2w): that count is the motion's.
+      if dr.candidate ~= nil and dr.candidate.resumed then count = 0 end
       vim.schedule(function() mc_begin_insert(count) end)
     end,
   })

@@ -77,11 +77,15 @@ internal static class InsertKeyDecision
 
     /// <summary>
     /// A named key claimed from insert by the user's own insert mapping, or by
-    /// <c>:Sethandler ... i:vim</c>.
+    /// <c>:Sethandler ... i:vim</c>. Not by a mapping during a multi-caret
+    /// session: moving every caret is Visual Studio's to do, and a common
+    /// hard-mode rc (imap &lt;right&gt; &lt;esc&gt;&lt;right&gt;) left insert
+    /// on the arrow that collapses the selections to their ends - dropping
+    /// every caret. An explicit Sethandler still wins.
     /// </summary>
     public static bool ShouldClaimInsertMap(
-        VimMode mode, bool hasEncoded, bool forceVim, bool insertMapped) =>
-        mode == VimMode.Insert && hasEncoded && (forceVim || insertMapped);
+        VimMode mode, bool hasEncoded, bool forceVim, bool insertMapped, bool multiCaret = false) =>
+        mode == VimMode.Insert && hasEncoded && (forceVim || (insertMapped && !multiCaret));
 
     /// <summary>Ctrl+R in normal mode is Visual Studio's redo.</summary>
     public static bool ShouldRedo(VimMode mode, bool isCtrlR) =>

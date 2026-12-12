@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Windows.Input;
+using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Text.Editor;
 using VSNeo_Extension.Infrastructure;
@@ -43,6 +44,13 @@ internal sealed partial class VsNeoCommandFilter
             return false;
         }
 
+        // Typed for a gesture's carets while nvim is still in normal mode:
+        // Backspace takes back the held letter, not nvim's cursor.
+        if (TryHoldTypingKey(group, id))
+        {
+            return true;
+        }
+
         var routedKeys = CmdLineKeyFor(group, id) ?? NormalModeKeyFor(group, id);
         if (session.State.Routing.OwnerFor(routedKeys, session.State.Mode) == KeyOwner.Ide)
         {
@@ -78,6 +86,15 @@ internal sealed partial class VsNeoCommandFilter
         NoteNavigationKey(group, id);
         Log.Key("  (navigation key claimed by the priority target)");
         return true;
+    }
+
+    /// <summary>Enter and Backspace join text held for carets still on their way (TryHoldKey).</summary>
+    private bool TryHoldTypingKey(Guid group, uint id)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        return group == VSConstants.VSStd2K
+            && (id == (uint)VSConstants.VSStd2KCmdID.RETURN || id == (uint)VSConstants.VSStd2KCmdID.BACKSPACE)
+            && _cursorSync.TryHoldKey(_view, id == (uint)VSConstants.VSStd2KCmdID.RETURN ? "<CR>" : "<BS>");
     }
 
     /// <summary>

@@ -12,6 +12,7 @@ public sealed partial class VSNeo_ExtensionPackage
     // startup pass. UI thread only, like _bindingsBusy.
     private bool? _bindingsFor;
     private bool _bindingsBusy;
+    private bool _caretCommandsResolved;
 
     /// <summary>
     /// Enabled, the Vim chords are taken from Visual Studio (KeyBindingCleaner);
@@ -26,6 +27,12 @@ public sealed partial class VSNeo_ExtensionPackage
     {
         await JoinableTaskFactory.SwitchToMainThreadAsync();
         VisualStudioVersion ??= dte.Version;
+        if (!_caretCommandsResolved)
+        {
+            _caretCommandsResolved = true;
+            Editor.CaretCommands.Resolve(dte);
+        }
+
         if (_bindingsBusy)
         {
             return;

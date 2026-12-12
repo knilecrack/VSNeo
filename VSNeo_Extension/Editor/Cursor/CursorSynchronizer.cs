@@ -238,6 +238,8 @@ internal sealed partial class CursorSynchronizer
         view.VisualElement.PreviewMouseLeftButtonDown += OnMouseLeftDown;
         view.VisualElement.PreviewMouseLeftButtonUp += OnMouseLeftUp;
         view.Closed += OnViewClosed;
+        WatchMultiSelections(view);
+        MCursorAdornment.Follow(view);
 
         if (!ReferenceEquals(_subscribedTo, session.State))
         {
@@ -331,6 +333,7 @@ internal sealed partial class CursorSynchronizer
         _activeView.VisualElement.PreviewMouseLeftButtonDown -= OnMouseLeftDown;
         _activeView.VisualElement.PreviewMouseLeftButtonUp -= OnMouseLeftUp;
         _activeView.Closed -= OnViewClosed;
+        UnwatchMultiSelections(_activeView);
         _activeView = null;
         _outliningManager = null;
         _mouseDown = false;

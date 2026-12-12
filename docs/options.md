@@ -742,7 +742,7 @@ A Tools > Options value always wins over its variable; the full order is under
 
 | Variable | |
 |---|---|
-| `VSNEO_NVIM_PATH` | Full path to `nvim.exe` when Tools > Options > VSNeo > Neovim path is empty and it is not on `PATH`. |
+| `VSNEO_NVIM_PATH` | Full path to `nvim.exe`, or the folder it is in, when Tools > Options > VSNeo > Neovim path is empty and it is not on `PATH`. |
 | `VSNEO_CONFIG` | The Neovim config directory when Tools > Options > VSNeo > Config directory is empty. Default `%LOCALAPPDATA%\vsneo`. |
 | `VSNEO_TRACE_KEYS` | `1` logs every key decision to `%TEMP%\vsneo.log` (diagnostics). |
 

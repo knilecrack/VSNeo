@@ -311,7 +311,8 @@ internal sealed partial class NvimSession
     /// </summary>
     private static string DescribeFailure(Exception ex, string nvimPath)
     {
-        if (ex is Win32Exception win32 && win32.NativeErrorCode == 2)
+        // 2: no such file. 3: no such folder.
+        if (ex is Win32Exception { NativeErrorCode: 2 or 3 })
         {
             return "Neovim not found: " + nvimPath
                    + ". Set Tools > Options > VSNeo > Neovim path, or VSNEO_NVIM_PATH.";

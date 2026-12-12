@@ -227,6 +227,16 @@ internal sealed partial class CursorSynchronizer
         // landing mid-drag would snap the caret back and - in normal mode -
         // clear the selection being drawn, which is exactly what made
         // mouse selection impossible.
+        // A gesture session turns live on the insert push even mid-drag: an
+        // Alt+drag held past the start deadline otherwise lost its carets at
+        // mouse-up, with nvim left in insert.
+        var session = VSNeo_ExtensionPackage.Session;
+        var mode = session == null ? VimMode.Unknown : session.State.Mode;
+        if (HoldForMultiCarets(view, mode))
+        {
+            return;
+        }
+
         if (MouseIsDown)
         {
             return;
@@ -248,8 +258,6 @@ internal sealed partial class CursorSynchronizer
         // allowed per entry into insert; after that the typist owns the caret.
         // Not in replace mode: every key there goes to nvim (R, gR - see the
         // key processor), so nvim's cursor leads and the caret follows it.
-        var session = VSNeo_ExtensionPackage.Session;
-        var mode = session == null ? VimMode.Unknown : session.State.Mode;
         if (mode == VimMode.Insert
             && Interlocked.Exchange(ref _applyOnceInInsert, 0) == 0)
         {

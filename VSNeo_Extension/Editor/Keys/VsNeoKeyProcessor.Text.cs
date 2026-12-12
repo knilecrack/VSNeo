@@ -63,6 +63,14 @@ internal sealed partial class VsNeoKeyProcessor
             return;
         }
 
+        // Typed after a gesture, before nvim reached insert: meant for every
+        // caret, not for nvim as normal-mode keys.
+        if (mode != VimMode.Insert && mode != VimMode.Replace && _cursorSync.TryHoldGestureTyping(_view, args.Text))
+        {
+            args.Handled = true;
+            return;
+        }
+
         // Insert and replace belong to Visual Studio. The typed text reaches
         // nvim through the buffer mirror instead of through the key path.
         if (mode == VimMode.Insert || mode == VimMode.Replace)
@@ -83,6 +91,12 @@ internal sealed partial class VsNeoKeyProcessor
             // Replace mode (R, gR) always goes through nvim: Visual Studio's
             // overwrite has none of Vim's rules (<BS> restoring the original,
             // gR replacing screen cells), and nobody needs completion there.
+            if (mode == VimMode.Insert && _cursorSync.TryHoldTyping(_view, args.Text))
+            {
+                args.Handled = true;
+                return;
+            }
+
             var mirror = BufferMirror.TryGetForBuffer(_view.TextBuffer);
             if (InsertKeyDecision.ShouldRouteTypedText(
                 mode, replace: mode == VimMode.Replace,
@@ -189,6 +203,11 @@ internal sealed partial class VsNeoKeyProcessor
 
         if (charColumn == 0)
         {
+            if ((_view as Microsoft.VisualStudio.Text.Editor.ITextView2)?.MultiSelectionBroker?.HasMultipleSelections == true)
+            {
+                return;   // joining lines under several carets: not a thing to guess at
+            }
+
             // i_CTRL-W at the start of a line eats the line break itself
             // ('backspace' includes "start"). Nothing to ask nvim about.
             if (line.LineNumber == 0)
@@ -271,9 +290,57 @@ internal sealed partial class VsNeoKeyProcessor
                     return;
                 }
 
+                int width = charColumn - targetChar;
+                var broker = (_view as Microsoft.VisualStudio.Text.Editor.ITextView2)?.MultiSelectionBroker;
+                if (broker != null && broker.HasMultipleSelections)
+                {
+                    // nvim measured the word at the primary only; the other
+                    // carets can sit after other text (a caret column over
+                    // different lines), so each measures its own word, by
+                    // Vim's rule (WholeWordMatches.WordBackStart).
+                    // In position order, and never back past the caret
+                    // before: two carets in one word would delete overlapping
+                    // spans, which one edit refuses.
+                    var primary = broker.PrimarySelection.InsertionPoint.Position;
+                    var carets = new List<SnapshotPoint>();
+                    foreach (var selection in broker.AllSelections)
+                    {
+                        carets.Add(selection.InsertionPoint.Position);
+                    }
+
+                    carets.Sort((a, b) => a.Position.CompareTo(b.Position));
+                    try
+                    {
+                        using var edit = _view.TextBuffer.CreateEdit();
+                        int floor = 0;
+                        foreach (var at in carets)
+                        {
+                            var atLine = at.GetContainingLine();
+                            int col = at.Position - atLine.Start.Position;
+                            int n = at == primary ? Math.Min(width, col)
+                                : col - Editor.WholeWordMatches.WordBackStart(atLine.GetText(), col);
+                            int start = Math.Max(at.Position - n, floor);
+                            if (at.Position > start)
+                            {
+                                edit.Delete(start, at.Position - start);
+                            }
+
+                            floor = at.Position;
+                        }
+
+                        edit.Apply();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("multi-caret <C-w> failed", ex);
+                    }
+
+                    return;
+                }
+
                 _view.TextBuffer.Delete(new Span(
                     nowLine.Start.Position + targetChar,
-                    charColumn - targetChar));
+                    width));
             }));
 #pragma warning restore VSTHRD001
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
@@ -331,6 +398,10 @@ internal sealed partial class VsNeoKeyProcessor
                 }
             };
 
+            // Undo can restore several carets; that is not a gesture - not
+            // inside the undo, the caret move below, or the broker's late
+            // report of them.
+            CursorSynchronizer.HoldTextDrivenUntilIdle(_view);
             _view.TextBuffer.Changed += collect;
             try
             {

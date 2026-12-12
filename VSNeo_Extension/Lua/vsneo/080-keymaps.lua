@@ -261,6 +261,14 @@ local dr = {
                       -- or {rejected=why, buf, tick} when its text was not captured
   replay_entry = nil, -- {row0, col0} captured during a replay's insert flap
   replaying = false,  -- fed keys and their events must not be tracked
+  -- nvim 0.13+: CmdAtom names each change's keys (operator, motion, count),
+  -- so the key log below (pending, op_start) stands down. The inserted text
+  -- still comes from the bracket: an atom's text misses the mirror's writes.
+  -- vim.g.vsneo_cmdatom = false keeps the key log on 0.13 as well.
+  -- Read once, after the rc: the CmdAtom handlers are registered or not here.
+  atoms = vim.fn.exists('##CmdAtom') == 1 and opt('cmdatom') ~= false,
+  awaiting = {},      -- 0.13: changes waiting for their CmdAtom, oldest first
+  multi_caret = false, -- the insert about to start is a multi-caret session
 }
 
 -- Multi-edit state, filled in by the section further down. Forward

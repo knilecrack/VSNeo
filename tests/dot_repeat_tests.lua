@@ -9,6 +9,10 @@
 -- (CursorSynchronizer), so the cursor lands at the insertion end - exactly
 -- what production looks like from nvim's side.
 
+-- feedkeys from a script runs keys without the input loop, so no CmdAtom
+-- fires here: these cases test the key log. dot_capture_tests drives a
+-- child over nvim_input, as production does, and covers CmdAtom on 0.13.
+vim.g.vsneo_cmdatom = false
 local t = dofile('tests/helper.lua')
 local h = t.setup({ lines = { 'alpha target omega', 'beta  target gamma',
                               'delta target sigma' } })

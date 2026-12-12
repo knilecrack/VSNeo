@@ -3,6 +3,10 @@
 -- other stored match when it is captured. Same <F14> harness trick as
 -- dot_repeat_tests: API text insertion stands in for typing in VS.
 
+-- feedkeys from a script runs keys without the input loop, so no CmdAtom
+-- fires here: these cases test the key log. dot_capture_tests drives a
+-- child over nvim_input, as production does, and covers CmdAtom on 0.13.
+vim.g.vsneo_cmdatom = false
 local t = dofile('tests/helper.lua')
 local h = t.setup({ lines = { 'placeholder' } })
 
@@ -186,5 +190,19 @@ vim.fn.setreg('/', [[\(]])
 local ok_inv, err_inv = pcall(vsneo.multi_edit)
 t.expect(ok_inv, 'multi_edit threw on an invalid pattern: ' .. tostring(err_inv))
 t.eq(vim.api.nvim_win_get_cursor(0)[1], 5, 'invalid pattern moved the cursor')
+
+-- a change split by i_CTRL-O is two changes: the arming is cancelled, not
+-- fanned out with the wrong one, nor left for the next unrelated change
+scene({ 'foo a', 'foo b', 'foo c' })
+vim.cmd('silent /foo')
+vim.api.nvim_win_set_cursor(0, { 1, 0 })
+vsneo.multi_edit()
+typed = 'bar'
+vim.fn.feedkeys(tc('cgn<F14><C-o>zz<Esc>'), 'x')
+vim.wait(50)
+t.eq(all(), 'bar a|foo b|foo c', 'i_CTRL-O: no fan-out')
+vim.api.nvim_win_set_cursor(0, { 3, 4 })
+change('ciw', 'qux')
+t.eq(all(), 'bar a|foo b|foo qux', 'i_CTRL-O: the arming does not outlive the change')
 
 print('multi_edit_tests: OK')

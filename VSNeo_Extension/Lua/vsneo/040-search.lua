@@ -291,25 +291,6 @@ for _, key in ipairs({ 'f', 'F', 't', 'T' }) do
     { silent = true, desc = 'VSNeo: ' .. key .. ' with jump labels' })
 end
 
--- nvim 0.13 gave Q to its own multiple cursors (:h multicursor), and zq places
--- them too. Visual Studio cannot show them, and <Esc> does not clear them, so
--- every later change also landed wherever one had been left, off screen or
--- not. Until VSNeo draws them, Q keeps its meaning from before 0.13
--- (close to what :h news-breaking gives for it) and zq does nothing. Set before the
--- rc, so a mapping of the user's own wins; remove once the cursors are drawn.
-if vim.fn.has('nvim-0.13') == 1 then
-  vim.keymap.set('n', 'Q', function()
-    local reg = vim.fn.reg_recorded()
-    return reg == '' and '' or ('@' .. reg)
-  end, { expr = true, desc = 'VSNeo: replay the last recorded macro' })
-  vim.keymap.set('x', 'Q', function()
-    local reg = vim.fn.reg_recorded()
-    if reg == '' then return '' end
-    return vim.fn.mode() == 'V' and (':normal! @' .. reg .. '<CR>') or ('@' .. reg)
-  end, { silent = true, expr = true, desc = 'VSNeo: replay the last recorded macro on each line' })
-  vim.keymap.set({ 'n', 'x' }, 'zq', '<Nop>', { desc = 'VSNeo: off (nvim multicursors are not drawn)' })
-end
-
 ------------------------------------------------------------------
 -- Search highlights (hlsearch)
 --

@@ -72,6 +72,20 @@ internal sealed partial class VsNeoKeyProcessor
         // did nothing at all.
         VimMode? resolved = session != null ? ResolveCtrlO(session, session.State.Mode) : (VimMode?)null;
         var encoded = KeyEncoder.Encode(args);
+        if (encoded != null)
+        {
+            // A named key or chord (<C-w>, <C-n>, a mapping) after held
+            // letters: they land first (TryHoldTyping). Space, Enter and
+            // Backspace are typing and join the held text.
+            if (_cursorSync.TryHoldKey(_view, encoded))
+            {
+                args.Handled = true;
+                return;
+            }
+
+            _cursorSync.FlushHeldTypingBeforeKey(_view);
+        }
+
         var owner = session != null && resolved.HasValue
             ? session.State.Routing.OwnerFor(encoded, resolved.Value) : KeyOwner.Unspecified;
         if (owner == KeyOwner.Ide)
@@ -200,7 +214,9 @@ internal sealed partial class VsNeoKeyProcessor
                 // the user's own named-key insert mappings are claimed.
                 if (encoded != null
                     && InsertKeyDecision.ShouldClaimInsertMap(
-                        mode, true, forceVim, session.State.IsInsertMapped(encoded)))
+                        mode, true, forceVim, session.State.IsInsertMapped(encoded),
+                        _cursorSync.MultiCaretSessionActive
+                        || (_view as Microsoft.VisualStudio.Text.Editor.ITextView2)?.MultiSelectionBroker?.HasMultipleSelections == true))
                 {
                     Log.Key("  -> insert map/handler " + encoded);
                     _cursorSync.SyncCaretToNvim(force: true);

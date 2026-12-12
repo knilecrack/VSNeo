@@ -55,6 +55,64 @@ public sealed partial class VSNeo_ExtensionPackage
     }
 
     /// <summary>
+    /// vsneo_mcursors: nvim's own multiple cursors, drawn by MCursorAdornment.
+    /// RPC thread; hops at Decoration, the priority drawings follow keys at.
+    /// </summary>
+    private void OnMCursorsChanged(string path, int[] flat)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null)
+        {
+            return;
+        }
+
+#pragma warning disable VSTHRD001
+        _ = dispatcher.BeginInvoke(UiPriority.Decoration, new Action(() =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            try
+            { Editor.MCursorAdornment.Update(path, flat); }
+            catch (Exception ex) { Log.Write("multicursor draw failed", ex); }
+        }));
+#pragma warning restore VSTHRD001
+    }
+
+    /// <summary>
+    /// vsneo.multi_caret: nvim found the matches, the caret synchronizer
+    /// places a selection on each. RPC thread; hops at KeyResponse, the
+    /// priority the mode change's own caret pass runs at, so the two keep
+    /// their order.
+    /// </summary>
+    private void OnMultiCaretsRequested(int primary, int[] flat, string? path)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null || _session == null)
+        {
+            return;
+        }
+
+        // The insert session the carets are for, read here on the RPC thread
+        // where the hub reflects exactly the pushes sent before this request
+        // (the companion pushes state synchronously on ModeChanged): already
+        // in insert (nvim's own cursors), or the next mode change into it
+        // (startinsert takes effect after the request; two transitions when
+        // it came from the command line, c then n then i). Any later insert
+        // is at least three on - in, out, in again - and must not get it.
+        int validThrough = _session.State.ModeSequence
+            + (_session.State.Mode == VimMode.Insert ? 0 : 2);
+
+#pragma warning disable VSTHRD001
+        _ = dispatcher.BeginInvoke(UiPriority.KeyResponse, new Action(() =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            try
+            { Editor.CursorSynchronizer.Instance?.ArmMultiCarets(primary, flat, validThrough, path); }
+            catch (Exception ex) { Log.Write("multi-caret placement failed", ex); }
+        }));
+#pragma warning restore VSTHRD001
+    }
+
+    /// <summary>
     /// An operator's range from vsneo.operator: select it in the active view,
     /// run the command over it, collapse the selection to the range's start
     /// (where Vim leaves the cursor after an operator). The command's edits

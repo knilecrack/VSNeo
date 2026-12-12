@@ -187,6 +187,19 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
         // second key, which is a different problem needing a different fix.
         Log.Key("Exec " + Describe(pguidCmdGroup, nCmdID));
 
+        // Letters held for carets nvim is about to place (TryHoldTyping) were
+        // typed before this command: Backspace, Enter, the arrows must not
+        // run ahead of them. A field read when nothing is held. Enter and
+        // Backspace join them instead (TryHoldKey).
+        if (pguidCmdGroup == VSConstants.VSStd2K
+            && (nCmdID == (uint)VSConstants.VSStd2KCmdID.RETURN || nCmdID == (uint)VSConstants.VSStd2KCmdID.BACKSPACE)
+            && _cursorSync.TryHoldKey(_view, nCmdID == (uint)VSConstants.VSStd2KCmdID.RETURN ? "<CR>" : "<BS>"))
+        {
+            return VSConstants.S_OK;
+        }
+
+        _cursorSync.FlushHeldTypingBeforeKey(_view);
+
         if (_passingThrough != 0 && nCmdID == _passingThrough && pguidCmdGroup == VSConstants.VSStd2K)
         {
             return Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
@@ -198,6 +211,20 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
         // steal its paste (Ctrl+V) and every command-line key.
         if (!_view.Roles.Contains(PredefinedTextViewRoles.Document) || !VSNeoSettings.Enabled)
         {
+            return Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
+        }
+
+        // Visual Studio's own Undo/Redo (Ctrl+Z, the Edit menu) brings back
+        // the carets of an undone multi-caret edit: not a gesture, as for u.
+        if (pguidCmdGroup == VSConstants.GUID_VSStandardCommandSet97
+            && (nCmdID == (uint)VSConstants.VSStd97CmdID.Undo || nCmdID == (uint)VSConstants.VSStd97CmdID.Redo
+                || nCmdID == (uint)VSConstants.VSStd97CmdID.MultiLevelUndo
+                || nCmdID == (uint)VSConstants.VSStd97CmdID.MultiLevelRedo))
+        {
+            // Held until the dispatcher is idle: the broker reports the
+            // restored carets after the command returns (seen in the log:
+            // vs_carets 30 ms after Exec VSStd97.Undo).
+            CursorSynchronizer.HoldTextDrivenUntilIdle(_view);
             return Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
         }
 
@@ -217,6 +244,38 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
         if (focusedElement != null && !ReferenceEquals(focusedElement, _view.VisualElement))
         {
             return Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
+        }
+
+        // Shift+Alt+. / Shift+Alt+; (or however they are bound). From a plain
+        // caret in normal mode, and repeated in the session that started,
+        // they are VSNeo's: whole words, as * matches (TryCaretCommand).
+        // Otherwise Visual Studio runs them, and the caret synchronizer is
+        // told first, so the selection they make starts a multi-caret session
+        // instead of being reset by nvim's next cursor report.
+        if (CaretCommands.Is(pguidCmdGroup, nCmdID, out bool allMatches))
+        {
+            // Behind the pager they would change the text unseen.
+            if (MessagePager.OpenFor(_view) != null)
+            {
+                return VSConstants.S_OK;
+            }
+
+            var sync = CursorSynchronizer.Instance;
+            if (sync != null && sync.TryCaretCommand(allMatches))
+            {
+                return VSConstants.S_OK;
+            }
+
+            sync?.ExpectCaretCommand();
+            if (sync != null)
+            {
+                // Run here, so the expectation ends with the command: one
+                // that selected nothing (Shift+Alt+. on whitespace) must not
+                // leave a mouse drag right after it starting a session.
+                int hr = Forward(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
+                sync.CaretCommandDone(_view);
+                return hr;
+            }
         }
 
         NoteNavigationKey(pguidCmdGroup, nCmdID);

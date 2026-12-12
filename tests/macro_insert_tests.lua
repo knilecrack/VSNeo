@@ -188,16 +188,5 @@ run({ 'qn', 'sd', 'c', 'w', 'q' })
 run({ 'qN', 'sd', '"', 'cw', { vs = 'Z' }, '<Esc>', 'q' })
 eq(reg('n'), 'sdcw' .. 'sd"cw' .. text('Z') .. '\27', 'append with a gap')
 
--- 11. Q replays the last recording, on 0.13 too, where nvim's own Q leaves a
--- second cursor Visual Studio does not show; zq must not place any either.
-scene({ 'aaaa', 'bbbb', 'cccc', 'dddd' })
-run({ 'qo', 'x', 'q', 'j', 'Q', 'j', '2Q' })
-eq(table.concat(lines(), ','), 'aaa,bbb,cc,dddd', 'Q replays, with a count')
-run({ 'V', 'Q' })
-eq(lines()[3], 'c', 'visual Q replays on the line')
-scene({ 'aaaa', 'bbbb', 'cccc' })
-run({ 'zqj', '<Esc>', 'gg', 'v', 'Q', '<Esc>', 'x' })
-eq(table.concat(lines(), ','), 'aa,bbbb,cccc', 'charwise Q replays once, and no other cursor edits along')
-
 vim.fn.jobstop(chan)
 print('macro_insert_tests: ALL OK')

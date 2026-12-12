@@ -102,10 +102,97 @@ receives an `x` or a `dd` today.
 
 If step 1 fails, the experiment is dead and this entry should say so.
 
+## `.` from CmdAtom (nvim 0.13)
+
+nvim 0.13 fires `CmdAtom` after each atomic user action - a motion, an
+operator, an insert session - with the action's keys and its parts
+(`count`, `operator`, `cmd`, `reg`) in the event data. `.` reconstruction
+recovered the same keys itself, from a `vim.on_key` log cut at the `n:no`
+transition. Spiked on `feat/multi-caret`, live on 0.13 behind
+`vim.g.vsneo_cmdatom` (on by default); 0.12 keeps the key log.
+
+What the probes found, against a 0.13 nightly driven over `nvim_input` as
+the extension drives it:
+
+- The atom's `text` (the insert's payload) is nil when the text came from
+  the mirror's API writes, and so is native `.`'s: it still deletes and
+  inserts nothing, and a recorded macro still holds `cw<Esc>`. The insert
+  bracket stays; only the key recovery moved.
+- `count..operator..cmd` rebuilds the command that entered insert in every
+  case tried: counts merge (`2c3w` is `6cw`), shorthands resolve (`s` is
+  `cl`, `C` is `c$`), the register is its own field. `keys` itself runs to
+  the session's end, so it is only used as a check. An `<C-o>` excursion
+  splits the atom (`cw<Esc>`, then `zz`).
+- `cgn` arrives as type `operator`, not `insert`; visual changes as
+  `visual` (they stay native, as before).
+- The atom is deferred: it runs after the insert leave, and when `<Esc>`
+  and `.` arrive in one burst, after `.` has started. `.` waits up to 50 ms
+  on the event loop for it (`vim.wait`, which consumes no typeahead).
+- Several changes can be waiting at once (a macro, a burst), so they queue
+  and pair with session atoms in order. A macro or mapping is one composite
+  atom with a subatom per session; the tree is flattened. A session atom is
+  `insert`, or `operator` with `c` - `dw` is an operator atom too.
+- Sessions with no atom (`:normal Afoo`, a script's `feedkeys`) would take
+  the next session's atom and shift every pairing after it. Refused by a
+  sweep scheduled from `SafeState`: `SafeState` itself runs *before* the
+  deferred atoms, so the sweep runs a tick later and only covers changes
+  already waiting at `SafeState`.
+- `<C-o>` and the command line (`<C-r>=`, which the macro rewrite uses) are
+  excursions inside one session, not a leave and a new entry; counted as
+  two, one atom had two changes waiting for it.
+- `feedkeys` from a script produces no atoms, `t` flag or not, so the
+  in-process suites (`dot_repeat`, `multi_edit`) pin the key log;
+  `dot_capture` and `cmdatom_dot` drive a child and run the atom path.
+- `gi` resolves to `1i`: `.` after `gi` inserts at the cursor, not at the
+  last insert position. The key log kept `gi`.
+
+What it bought: the key log's heuristics (a count before the operator, `0`
+as a motion, `ddcw` resolving to `cw`) are nvim's own answers now. What it
+did not: no code was deleted - the key log stays for 0.12 until 0.13 is the
+floor. Worth revisiting then, along with the macro rewrite: 0.13's
+`vim.on_key` no longer sees keys read by `getchar()`, so the rewrite's
+byte-for-byte check fails (safely) for a macro through a jump label, and
+the atoms' `lhs` includes exactly those keys.
+
 ## Considered and rejected
 
 Kept here so the reasoning is not lost.
 
+- **`u` after a `<leader>` prefix (`<leader>uS`) reaching nvim.** The
+  key processor takes every normal-mode `u`/`<C-r>` as Visual Studio's undo
+  (`VsNeoKeyProcessor`, undo ownership in CLAUDE.md), so a mapping whose lhs
+  continues with `u` - LazyVim's whole `<leader>u` toggle group - ran an
+  undo, dropped the pending `<Space>` with `<Esc>` and sent the rest alone
+  (`<leader>uS` became an undo plus `S`, clearing the line). Tried in #149
+  (closed): forward `u` to nvim when the which-key prefix plus `u` is a
+  mapping or its start. It is a dead end as long as nvim's own undo exists,
+  because a forwarded `u` is only safe while nvim really completes the
+  mapping, and nothing on the key path can guarantee that:
+  - A sequence that does not complete - `timeoutlen` running out (LazyVim
+    sets 300 ms, counting on the which-key plugin to hold the prefix, which
+    it cannot here), `<Esc>`, a key that matches nothing - makes Vim run the
+    held keys one by one, its own `u` among them. nvim's undo tree reaches
+    back to the mirror's empty prime: it wiped a whole file in an F5 session.
+  - Mapping nvim's `u`/`<C-r>` to Visual Studio's undo (a guard) is not
+    enough: a config or plugin mapping `u` itself replaces the guard, the
+    guard's `vsneo.cmd('Edit.Undo')` bypasses `UndoRedo` (no insert-session
+    grouping, no flash, no caret sync), and it lands in whichever view has
+    focus when nvim's `timeoutlen` finally resolves - not the document the
+    keys were typed in. Through DTE, `Edit.Undo` also reported "not
+    available"; the view's command chain (`EditorRouted`) runs it.
+  - "Is a prefix pending?" has no reliable local answer: the showcmd cache
+    lags the key, is empty with `noshowcmd`/`showcmdloc`, and stays empty
+    for keys read by `getcharstr()` (VSNeo's own f/t, jump labels); the
+    which-key prefix goes stale on `<Esc>`, timeouts and keys the command
+    filter sends.
+  - Forwarding counted or prefixed `u` (`3u`, `"au`, `ru`) also records it
+    into macros, where the replayed undo (an async notification) lands
+    after the macro's later edits.
+  What works instead: no `u` after `<leader>` in VSNeo mappings (the user
+  config moved its scroll toggle to `<leader>ts`). A real fix would need the
+  decision made in nvim, not on the key path - for example a companion-side
+  check that runs the mapping when it completes and otherwise asks the
+  extension for its `UndoRedo`, for the document the keys were typed in.
 - **Keep `~/.vsneorc` + `~/.vsneo/pack` as the only config.** Small support
   surface, and a ceiling: no plugin manager, no `lua/` modules, nothing
   shared with a terminal config, a VSNeo-only layout to learn. Replaced by a

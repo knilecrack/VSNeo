@@ -112,6 +112,13 @@ internal sealed partial class CursorSynchronizer
             multiView.MultiSelectionBroker.ClearSecondarySelections();
         }
 
+        // Not ragged any more (v, or h off $): the marker goes with its
+        // selections, or the visual-mode gestures stay ignored as ours.
+        if (!ragged)
+        {
+            view.Properties.RemoveProperty(RaggedBlockKey);
+        }
+
         switch (state.VisualKind)
         {
             case 'V':   // linewise: whole lines, however far along each the ends are
@@ -250,10 +257,12 @@ internal sealed partial class CursorSynchronizer
         {
             broker.ClearSecondarySelections();
             view.Selection.Clear();
+            view.Properties.RemoveProperty(RaggedBlockKey);
             return true;
         }
 
         view.Selection.Mode = TextSelectionMode.Stream;
+        view.Properties[RaggedBlockKey] = true;
         broker.SetSelectionRange(selections, primary ?? selections[selections.Count - 1]);
         return true;
     }
@@ -270,6 +279,7 @@ internal sealed partial class CursorSynchronizer
     {
         try
         {
+            view.Properties.RemoveProperty(RaggedBlockKey);
             if (!view.Selection.IsEmpty)
             {
                 view.Selection.Clear();
@@ -408,6 +418,27 @@ internal sealed partial class CursorSynchronizer
         ThreadHelper.ThrowIfNotOnUIThread();
 
         _mouseDown = false;
+
+        // A Ctrl+Alt+click in visual mode has started a multi-caret session
+        // by now (vs_carets on its way): it owns the mode and the carets, and
+        // the <Esc> or visual_select below would end it and drop them.
+        if (StillStarting())
+        {
+            return;
+        }
+
+        // A plain click in a live session collapses the carets to one: the
+        // session is over, and nvim must hear where the click put the caret.
+        if (_multiCaretLive)
+        {
+            if ((_activeView as ITextView2)?.MultiSelectionBroker?.HasMultipleSelections == true)
+            {
+                return;
+            }
+
+            _multiCaretLive = false;
+            _caretWord = null;
+        }
 
         var view = _activeView;
         if (view == null || view.IsClosed || !VSNeoSettings.Enabled)

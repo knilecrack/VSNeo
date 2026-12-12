@@ -303,5 +303,32 @@ req('nvim_win_set_cursor', 0, { 2, 0 })
 keys('.')
 eq(lines()[2], 'XYZwo three', '. repeats a change whose motion was <Right>')
 
+-- A multi-caret session is refused, not handed to native '.': startinsert
+-- records nothing, so native redo replayed the change before it (a dd
+-- deleted another line).
+scene({ 'a', 'foo', 'b', 'foo', 'c' }, 1, 0)
+keys('dd')
+lua("vim.fn.setreg('/', 'foo')")
+keys('<Cmd>lua vsneo.multi_caret()<CR>')
+span(0, 0, 0, 3, 'bar'); span(2, 0, 2, 3, 'bar')
+keys('<Esc>')
+keys('.')
+eq(all(), 'bar|b|bar|c', '. after a multi-caret session changes nothing')
+
+-- i_CTRL-O splits the session as Vim's redo does (checked against native
+-- nvim): typed after it, '.' is i plus that text; nothing typed after it,
+-- '.' is still the change before it.
+local function ctrl_o_case(after_text, expected, msg, cmd)
+  scene({ 'foo bar', 'foo bar', 'foo bar' })
+  keys('cw'); vs_type('XY', 'after'); keys('<C-o>' .. (cmd or 'zz'))
+  if after_text ~= '' then vs_type(after_text, 'after') end
+  keys('<Esc>'); keys('j0.')
+  eq(all(), expected, msg)
+end
+ctrl_o_case('Z', 'XYZ bar|Zfoo bar|foo bar', "i_CTRL-O: '.' repeats what was typed after it, as i")
+ctrl_o_case('', 'XY bar|XY bar|foo bar', "i_CTRL-O with nothing typed after: '.' repeats the change before it")
+ctrl_o_case('Z', 'XY barZ|foo barZ|foo bar', "<C-o>A: '.' repeats A", 'A')
+ctrl_o_case('Z', 'XY bar|Z|foo bar|Z|foo bar', "<C-o>o: '.' repeats o", 'o')
+
 vim.fn.jobstop(chan)
 print('dot_capture_tests: ALL OK')

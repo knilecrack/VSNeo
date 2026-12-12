@@ -239,6 +239,7 @@ internal sealed partial class CursorSynchronizer
         view.VisualElement.PreviewMouseLeftButtonUp += OnMouseLeftUp;
         view.Closed += OnViewClosed;
         WatchMultiSelections(view);
+        MCursorAdornment.Follow(view);
 
         if (!ReferenceEquals(_subscribedTo, session.State))
         {

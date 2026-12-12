@@ -191,9 +191,7 @@ internal sealed partial class VsNeoCommandFilter : IOleCommandTarget
         // typed before this command: Backspace, Enter, the arrows must not
         // run ahead of them. A field read when nothing is held. Enter and
         // Backspace join them instead (TryHoldKey).
-        if (pguidCmdGroup == VSConstants.VSStd2K
-            && (nCmdID == (uint)VSConstants.VSStd2KCmdID.RETURN || nCmdID == (uint)VSConstants.VSStd2KCmdID.BACKSPACE)
-            && _cursorSync.TryHoldKey(_view, nCmdID == (uint)VSConstants.VSStd2KCmdID.RETURN ? "<CR>" : "<BS>"))
+        if (TryHoldTypingKey(pguidCmdGroup, nCmdID))
         {
             return VSConstants.S_OK;
         }

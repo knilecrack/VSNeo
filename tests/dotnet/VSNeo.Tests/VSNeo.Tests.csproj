@@ -61,6 +61,7 @@
     <Compile Include="..\..\..\VSNeo_Extension\Editor\SyntaxTargets.cs" Link="Linked\SyntaxTargets.cs" />
     <Compile Include="..\..\..\VSNeo_Extension\Editor\CodeModelTargets.cs" Link="Linked\CodeModelTargets.cs" />
     <Compile Include="..\..\..\VSNeo_Extension\Editor\Keys\CommandKeyTable.cs" Link="Linked\CommandKeyTable.cs" />
+    <Compile Include="..\..\..\VSNeo_Extension\Editor\Cursor\MultiCaretDecision.cs" Link="Linked\MultiCaretDecision.cs" />
     <Compile Include="..\..\..\VSNeo_Extension\Editor\Keys\CtrlODecision.cs" Link="Linked\CtrlODecision.cs" />
     <Compile Include="..\..\..\VSNeo_Extension\Editor\Keys\InsertKeyDecision.cs" Link="Linked\InsertKeyDecision.cs" />
     <Compile Include="..\..\..\VSNeo_Extension\Editor\Keys\PasteDecision.cs" Link="Linked\PasteDecision.cs" />

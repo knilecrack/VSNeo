@@ -90,13 +90,20 @@ internal sealed partial class CursorSynchronizer
     /// </summary>
     private bool StillStarting()
     {
-        if (_multiCaretStarting && unchecked(Environment.TickCount - _multiCaretStartDeadline) > 0)
+        if (_multiCaretStarting && PastDeadline(_multiCaretStartDeadline))
         {
             _multiCaretStarting = false;
             DropGestureTyping();
         }
 
         return _multiCaretStarting;
+    }
+
+    private static bool PastDeadline(int deadline)
+    {
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        return MultiCaretDecision.Expired(
+            Environment.TickCount, deadline, state?.Mode ?? VimMode.Unknown, state?.ModeTick ?? 0);
     }
 
     /// <summary>
@@ -164,10 +171,9 @@ internal sealed partial class CursorSynchronizer
     {
         ThreadHelper.ThrowIfNotOnUIThread();
 
-        int now = Environment.TickCount;
         int sequence = VSNeo_ExtensionPackage.Session?.State.ModeSequence ?? 0;
         if (_multiCaretPending != null
-            && (unchecked(now - _multiCaretDeadline) > 0 || sequence > _multiCaretValidThrough))
+            && (PastDeadline(_multiCaretDeadline) || sequence > _multiCaretValidThrough))
         {
             // Its insert never came, or came and went before this pass: the
             // next insert is someone else's.
@@ -188,7 +194,7 @@ internal sealed partial class CursorSynchronizer
         // a pass seeing Insert: the insert came and went (Esc in the same
         // burst), or something else took nvim's modes. Held longer, the
         // gesture's carets stay and every caret pass stands aside.
-        if (_multiCaretStarting && (unchecked(now - _multiCaretStartDeadline) > 0
+        if (_multiCaretStarting && (PastDeadline(_multiCaretStartDeadline)
             || (mode != VimMode.Insert && sequence - _multiCaretStartSequence >= 2)))
         {
             _multiCaretStarting = false;
@@ -740,12 +746,24 @@ internal sealed partial class CursorSynchronizer
     /// UI thread, the key paths. Space, Enter and Backspace typed while
     /// letters are held join them (Backspace drops the last one) instead of
     /// releasing them at one caret before the rest exist. Enter is a plain
-    /// line break here, without Visual Studio's smart indent.
+    /// line break here, without Visual Studio's smart indent. Right after a
+    /// gesture Space and Enter are held as the first key too: nvim is still
+    /// in normal or visual mode, where they are motions.
     /// </summary>
     internal bool TryHoldKey(IWpfTextView view, string key)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        if (_heldText.Length == 0 || !ReferenceEquals(view, _heldView))
+        if (_heldText.Length == 0)
+        {
+            return key switch
+            {
+                "<Space>" => TryHoldGestureTyping(view, " "),
+                "<CR>" => TryHoldGestureTyping(view, LineBreakAtCaret(view)),
+                _ => false,
+            };
+        }
+
+        if (!ReferenceEquals(view, _heldView))
         {
             return false;
         }

@@ -74,6 +74,28 @@ internal sealed class MCursorAdornment
         target?.Set(flat);
     }
 
+    /// <summary>
+    /// UI thread, when a view gets focus. Another view of the document takes
+    /// the cursors along: they are the buffer's, so nothing changed for nvim
+    /// and no push comes. Another document's arrive with its own push.
+    /// </summary>
+    internal static void Follow(IWpfTextView view)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var from = s_drawn;
+        if (from == null || from._points.Length == 0 || ReferenceEquals(from._view, view)
+            || !ReferenceEquals(from._view.TextBuffer, view.TextBuffer))
+        {
+            return;
+        }
+
+        var target = view.Properties.GetOrCreateSingletonProperty(() => new MCursorAdornment(view));
+        target._points = from._points;   // tracking points: good for any view of the buffer
+        from.Set(Array.Empty<int>());
+        s_drawn = target;
+        target.Redraw();
+    }
+
     /// <summary>UI thread. Whether nvim has extra cursors drawn in this view.</summary>
     internal static bool HasCursors(IWpfTextView view) =>
         view.Properties.TryGetProperty(typeof(MCursorAdornment), out MCursorAdornment adornment)

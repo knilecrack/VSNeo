@@ -179,7 +179,8 @@ vim.api.nvim_create_autocmd('ModeChanged', {
     local resumed = new == 'i' and old:sub(1, 3) == 'niI'
     local excursion = resumed and table.concat(dr.pending) or nil
     if excursion ~= nil then
-      local cmd = excursion:gsub('^".', ''):gsub('^%d+', '')
+      -- Register and count come in either order, or both ways (2"a3cw).
+      local cmd = excursion:gsub('^%d+', ''):gsub('^".', ''):gsub('^%d+', '')
       if cmd:match('^[aAiIoOsSCc]') or cmd:match('^g[iI]') then
         resumed = false
       else
@@ -188,6 +189,9 @@ vim.api.nvim_create_autocmd('ModeChanged', {
     end
 
     if new == 'i' then
+      -- Entered again without a leave, on the way out of an insert begun with
+      -- nvim's cursors (110-multi.lua): the session goes on.
+      if dr.entry ~= nil and dr.candidate ~= nil and dr.candidate.cursors then return end
       if dr.entry ~= nil then ins_end(dr.entry) end  -- a session whose leave never came
       dr.entry = ins_begin()
       -- keys false: the CmdAtom that ends this session will name them.

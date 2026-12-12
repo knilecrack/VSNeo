@@ -35,6 +35,7 @@ vim.api.nvim_create_autocmd('ModeChanged', {
     if old == nil then return end
 
     if new == 'i' and old ~= 'i' then
+      if mr.open ~= nil and mr.open.cursors then return end  -- the same session (see 110-multi.lua)
       if mr.open ~= nil then ins_end(mr.open.ins) end  -- a session whose leave never came
       mr.open = { s = #mr.log, ins = ins_begin() }
       return

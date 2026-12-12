@@ -773,7 +773,7 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   armed and no carets are placed yet, typed text is held in the key path
   (`TryHoldTyping`) and typed at every caret once they are, instead of being
   routed through nvim, which has set its cursors aside by then.
-- nvim's own multiple cursors (`:h multicursor`, Neovim nightly, extmarks
+- nvim's own multiple cursors (`:h multicursor`, Neovim 0.13, extmarks
   in the `nvim.multicursor` namespace) ride the same session
   (`110-multi.lua`, `Editor/Cursor/MCursorAdornment.cs`). Normal-mode
   commands cascade inside nvim and come back as remote edits, one
@@ -782,13 +782,23 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   cursors (checked scheduled after `*:i`: `cw`'s cascaded deletions run
   just after the `no:i` ModeChanged and are done by then, and are on the
   wire ahead of the request) sends their positions as `vsneo_multi_carets`.
+  Not every command has cascaded by then. nvim holds `o`/`O` and linewise
+  changes (`cc`, `S`, `Vc`, `cj`) back until a key is typed, and Visual
+  Studio's typing is none, so `mc_nudge` feeds `X<BS>`. With a count (`3s`,
+  `2cw`, `3A`) it waits for `<Esc>`: the insert stays at the main cursor and
+  says so. `<Esc>gi` does not force it (tried: the atoms merge and the other
+  cursors are skipped). At `<Esc>` 0.13 then reports `n:i`, `i:n` for a
+  session begun with cursors; `.` and macro capture must not take that for a
+  new insert (`cursors` on the candidate and on `mr.open`).
+  `tests/multi_caret_native_tests.lua` compares every such command, and
+  blockwise `I`/`A`/`c` across tabs, with a bare nvim.
   nvim's cursors are set aside in `vsneo_mcursor_keep` (right-gravity, so
   they track the typing) for *every* insert, the companion's own sessions
   included: nvim mirrors the mirror's write at the primary onto live
   cursors, so Visual Studio carets that already typed everywhere would land
   twice. They come back a tick after `InsertLeave` (nvim's `<Esc>` moves
   cursors left after the autocmd), one column left. Verified over RPC
-  against a 0.13 nightly (`tests/mcursor_cascade_tests.lua`, which skips on
+  against 0.13 (`tests/mcursor_cascade_tests.lua`, which skips on
   older nvim); not yet in Visual Studio. Open: a cascade's per-cursor events
   share one VS undo step only if one drain takes them all.
   0.13 also removed `BufModifiedSet` (`OptionSet` `modified` replaces it);

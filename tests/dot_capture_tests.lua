@@ -328,6 +328,7 @@ end
 ctrl_o_case('Z', 'XYZ bar|Zfoo bar|foo bar', "i_CTRL-O: '.' repeats what was typed after it, as i")
 ctrl_o_case('', 'XY bar|XY bar|foo bar', "i_CTRL-O with nothing typed after: '.' repeats the change before it")
 ctrl_o_case('Z', 'XY barZ|foo barZ|foo bar', "<C-o>A: '.' repeats A", 'A')
+ctrl_o_case('Z', 'XY barZ|foo barZ|foo bar', "<C-o>3\"aA: a count ahead of the register", '3"aA')
 ctrl_o_case('Z', 'XY bar|Z|foo bar|Z|foo bar', "<C-o>o: '.' repeats o", 'o')
 
 vim.fn.jobstop(chan)

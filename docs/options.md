@@ -601,6 +601,7 @@ Rebind any of these in your rc.
 | `<leader>sd` / `sk` / `s:` / `s?` | Seeky: diagnostics / keymaps / command history / search history (same) |
 | `<leader>f` | Format document (same) |
 | `.` | Repeat the last change, including one that went through insert mode (VSNeo reconstructs the typed text; see the design notes) |
+| `Q`, visual `Q` | Replay the last recorded macro (linewise visual: on each line). Neovim 0.13 uses `Q` and `zq` for its own multiple cursors, which Visual Studio does not show, so on 0.13 VSNeo keeps the old `Q` and turns `zq` off. A mapping of yours wins. |
 | `ar` / `ir` | A region / inner region: the innermost outlining region around the cursor (a method, class, namespace, block, `#region`, whatever the language service folds), linewise. `ir` leaves out the header and closing line. A count picks an outer one: `v2ar`, `d2ar`. |
 | `]r` / `[r`, `]R` / `[R` | Next / previous region start, next / previous region end. Counts work, `''` comes back, and under an operator they take whole lines: `d]r`. |
 | visual `+` / `-` | Expand the selection to the enclosing syntax node / shrink it back (`Edit.ExpandSelection` / `Edit.ContractSelection`, the language service's semantic selection, like nvim-treesitter's incremental selection). The new selection becomes nvim's visual selection. Only if your rc leaves them unmapped in visual mode. |

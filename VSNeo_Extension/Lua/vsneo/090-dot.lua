@@ -313,10 +313,13 @@ end, { silent = true, desc = 'VSNeo: repeat last change' })
 -- every byte outside printable ASCII - a raw UTF-8 continuation byte 0x80
 -- inside a register would be read back as the start of a special key.
 --
--- Safety first: the rewrite happens only when the logged keys reproduce
--- nvim's own register byte for byte (minus the stop key). Anything this log
--- did not model - keys it could not see, an unusual stop - leaves nvim's
--- register exactly as recorded. Replace-mode sessions are left alone (this
+-- Safety first: the rewrite happens only when the logged keys can be placed
+-- in nvim's own register (minus the stop key) without doubt. From 0.13 on the
+-- log has gaps: on_key never hears the keys a mapping reads with getchar()
+-- (sd" of a surround plugin logs as sd), but the register has them, so they
+-- are kept from there (mr_align). Anything else this log did not model leaves
+-- nvim's register exactly as recorded, with a warning when that loses
+-- inserted text. Replace-mode sessions are left alone (this
 -- inserts; it cannot overwrite), and so is a session whose text could not
 -- be trusted (see ins_end) - that one echoes a warning.
 ------------------------------------------------------------------

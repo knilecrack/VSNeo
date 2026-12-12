@@ -32,10 +32,17 @@ concurrency:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: true
+  # The nvim releases the suites gate on, oldest first; unit uses the newest.
+  # Keep the minors in step with NvimVersionSupport.OldestTested/NewestTested,
+  # which warn users running anything else.
+  NVIM_OLDEST: v0.12.7
+  NVIM_NEWEST: v0.13.0
 
 jobs:
   # The companion script's contracts, against real Neovim. C# behavior still
   # needs the VS + nvim stack and is validated by hand.
+  # One job for both releases, not a matrix: master's ruleset requires a check
+  # named exactly "test", and matrix legs report under other names.
   test:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -53,21 +60,27 @@ jobs:
       # Pinned download instead of choco: the community feed is a flaky
       # middleman (a 406 there killed the v1.4.1 release run before the tests
       # even started), and a fixed tag makes the nvim under test reproducible.
-      # Bump deliberately.
+      # Bump NVIM_OLDEST / NVIM_NEWEST deliberately.
       - name: Install Neovim
         shell: pwsh
         run: |
-          $zip = "$env:RUNNER_TEMP\nvim-win64.zip"
-          Invoke-WebRequest 'https://github.com/neovim/neovim/releases/download/v0.12.5/nvim-win64.zip' -OutFile $zip
-          Expand-Archive $zip -DestinationPath 'C:\nvim'
+          foreach ($n in @($env:NVIM_OLDEST, 'C:\nvim-oldest'), @($env:NVIM_NEWEST, 'C:\nvim')) {
+            $zip = "$env:RUNNER_TEMP\nvim-$($n[0]).zip"
+            Invoke-WebRequest "https://github.com/neovim/neovim/releases/download/$($n[0])/nvim-win64.zip" -OutFile $zip
+            Expand-Archive $zip -DestinationPath $n[1]
+          }
+
+      - name: Run companion tests (oldest tested nvim)
+        run: pwsh tests/run-tests.ps1 -NvimPath C:\nvim-oldest\nvim-win64\bin\nvim.exe
 
       - name: Run companion tests
         run: pwsh tests/run-tests.ps1 -NvimPath C:\nvim\nvim-win64\bin\nvim.exe
 
-  # The same suites against Neovim nightly: the only run where the 0.13-only
-  # suites (multicursor, CmdAtom) execute instead of skipping. Nightly is a
-  # moving target, so a failure here is a warning, not a red build - build
-  # does not wait for it. Pin a release and fold it into test once 0.13 ships.
+  # The same suites against Neovim nightly: upstream removes things between
+  # releases (0.13 dropped BufModifiedSet, which failed every suite at load).
+  # Nightly is a moving target, so a failure here is a warning, not a red
+  # build - build does not wait for it. test covers the releases, 0.13-only
+  # suites (multicursor, CmdAtom) included; they skip on 0.12.
   test-nightly:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -110,7 +123,7 @@ jobs:
         shell: pwsh
         run: |
           $zip = "$env:RUNNER_TEMP\nvim-win64.zip"
-          Invoke-WebRequest 'https://github.com/neovim/neovim/releases/download/v0.12.5/nvim-win64.zip' -OutFile $zip
+          Invoke-WebRequest "https://github.com/neovim/neovim/releases/download/$env:NVIM_NEWEST/nvim-win64.zip" -OutFile $zip
           Expand-Archive $zip -DestinationPath 'C:\nvim'
       # Formatting only. The unit project links extension sources and adds its
       # own global usings, so IDE analyzer rules (IDE0005 especially) see a

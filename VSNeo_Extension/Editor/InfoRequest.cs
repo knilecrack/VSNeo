@@ -34,6 +34,10 @@ internal static class InfoRequest
         text.AppendLine("  session:        " + DescribeSession(session));
         text.AppendLine("  neovim:         " + (session?.NvimPath ?? VSNeo_ExtensionPackage.ResolveNvimPath())
                          + " (" + (session?.NvimVersion ?? "not connected") + ")");
+        if (session?.NvimVersionWarning is string versionWarning)
+        {
+            text.AppendLine("                  " + versionWarning);
+        }
         text.AppendLine("  config:         " + DescribeConfig(session));
         text.AppendLine("  protocol:       " + NvimProtocol.Version);
         text.AppendLine("  mode:           " + (session == null ? "n/a" : session.State.Mode.ToString()));

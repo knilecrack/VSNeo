@@ -114,6 +114,26 @@ same('block c with both edges in one tab', { 'abcdefghij', '\tx' }, { 1, 2 }, { 
 same('block c across a narrow tab', { 'abcdefghij', 'ab\tx' }, { 1, 1 }, { '<C-v>', 'jl' }, 'c', 'vim.bo.tabstop = 4')
 for _, c in ipairs({ native, vsneo }) do c.lua('vim.bo.tabstop = 8') end
 
+-- One u for the split and the insert: the extension counts an edit into the
+-- insert that follows only when no mode change comes between them.
+vsneo.scene({ '    xyz', '\tyyy', '    xyz' }, 1, 2)
+vsneo.lua([[
+  vim.api.nvim_buf_attach(0, false, { on_lines = function()
+    if _G.order_done then return true end
+    table.insert(_G.sent, { 'edit' })
+  end })]])
+vsneo.keys('<C-v>'); vsneo.keys('jj'); vsneo.lua('_G.sent = {}'); vsneo.keys('c')
+local order = vsneo.lua([[
+  _G.order_done = true
+  local out = {}
+  for _, s in ipairs(_G.sent) do
+    local what = s[1] == 'vsneo_state' and s[2] or s[1] == 'edit' and 'edit' or s[1] == 'vsneo_multi_carets' and 'carets'
+    if what and what ~= out[#out] then out[#out + 1] = what end
+  end
+  return table.concat(out, ' ')]])
+if order ~= 'n edit carets i' then fail('tab split out of order for undo: ' .. order) end
+vsneo.keys('<Esc>')
+
 local function msgs() return table.concat(vsneo.lua('return _G.msgs'), '|') end
 local function cursors()
   return table.concat(vsneo.lua([[return vim.tbl_map(function(m) return m[2] .. ':' .. m[3] end,

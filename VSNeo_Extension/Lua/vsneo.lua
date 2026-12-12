@@ -5656,10 +5656,11 @@ end
 
   -- A tab the block's edge falls inside, as the spaces it shows as: Vim splits
   -- such a tab, so the text lands at the edge and c takes only the columns
-  -- selected. Made here, in nvim: the edit is on the wire ahead of the caret
-  -- request, as a cw's cascaded deletions are. I has only a left edge, A only
-  -- a right one, and neither is an edge after $.
-  local function split_tabs(lnum, line, left, right, key, to_eol)
+  -- selected. Only noted here (splits: the edits to make, in order, and each
+  -- line as it will read); block_carets makes them. I has only a left edge, A
+  -- only a right one, and neither is an edge after $.
+  local function split_tabs(splits, lnum, left, right, key, to_eol)
+    local line = splits.lines[lnum] or vim.fn.getline(lnum)
     local edges = {}
     if key ~= 'A' then edges[#edges + 1] = left - 1 end
     if key ~= 'I' and not to_eol then edges[#edges + 1] = right end
@@ -5670,7 +5671,7 @@ end
       if line:byte(byte + 1) == 9 then
         for _, edge in ipairs(edges) do
           if vcol < edge and edge < vcol + w then
-            vim.api.nvim_buf_set_text(0, lnum - 1, byte, lnum - 1, byte + 1, { (' '):rep(w) })
+            splits[#splits + 1] = { lnum - 1, byte, w }
             line = line:sub(1, byte) .. (' '):rep(w) .. line:sub(byte + 2)
             next_byte = byte + w
             break
@@ -5679,6 +5680,7 @@ end
       end
       byte, vcol = next_byte, vcol + w
     end
+    splits.lines[lnum] = line
     return line
   end
 
@@ -5707,7 +5709,7 @@ end
   -- spaces, or at every line's end after $; c deletes the block and inserts
   -- in its place, skipping the same short lines as I. With nvim's own cursors
   -- every cursor's block takes part.
-  local function block_spans(key, v, c, to_eol)
+  local function block_spans(key, v, c, to_eol, splits)
     local first_line, last_line = math.min(v[2], c[2]), math.max(v[2], c[2])
     -- The block's columns, from its two corners: each corner character's
     -- first and last display column.
@@ -5730,7 +5732,7 @@ end
 
     local flat, deleted = {}, {}
     for lnum = first_line, last_line do
-      local line = split_tabs(lnum, vim.fn.getline(lnum), left, right, key, to_eol)
+      local line = split_tabs(splits, lnum, left, right, key, to_eol)
       local first, after, width = block_span(line, left, right)
       -- A line ending right where the block starts (an empty line under a
       -- column-1 block included) still takes I's and c's text, at its end:
@@ -5762,8 +5764,9 @@ end
   function _G.vsneo.block_carets(key)
     local to_eol = vim.fn.getcurpos()[5] == vim.v.maxcol
     local spans, deleted, one_line = {}, nil, false
+    local splits = { lines = {} }
     for i, b in ipairs(selected_blocks()) do
-      local part, text, single = block_spans(key, b[1], b[2], to_eol)
+      local part, text, single = block_spans(key, b[1], b[2], to_eol, splits)
       if i == 1 then deleted, one_line = text, single end   -- the registers are the cursor's own
       for k = 1, #part, 4 do
         spans[#spans + 1] = { part[k], part[k + 1], part[k + 2], part[k + 3], first = i == 1 and k == 1 }
@@ -5798,6 +5801,13 @@ end
     local reg = vim.v.register
     local clip = (reg == '+' or reg == '*') and vim.o.clipboard:find('unnamed') ~= nil
     vim.cmd('normal! \27')
+    -- After visual mode is left, ahead of the caret request: one u takes the
+    -- split back with the rest. The extension counts an edit into the coming
+    -- insert only if no mode change comes between them (BufferMirror's
+    -- pending undo start); made in visual mode it was a step of its own.
+    for _, s in ipairs(splits) do
+      vim.api.nvim_buf_set_text(0, s[1], s[2], s[1], s[2] + 1, { (' '):rep(s[3]) })
+    end
     if key == 'c' and #flat > 0 then
       if clip then vim.fn.setreg(reg, deleted, 'b') end
       if reg ~= '"' and not clip then

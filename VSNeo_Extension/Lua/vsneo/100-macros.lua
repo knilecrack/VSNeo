@@ -17,7 +17,10 @@ end
 vim.api.nvim_create_autocmd('RecordingEnter', {
   group = group,
   callback = function()
-    mr = { reg = vim.fn.reg_recording(), log = {}, sessions = {}, open = nil }
+    local reg = vim.fn.reg_recording()
+    -- qA appends: what the register held before is not this recording's.
+    local before = reg:match('%u') and vim.fn.getreg(reg:lower()) or ''
+    mr = { reg = reg, before = before, log = {}, sessions = {}, open = nil }
   end,
 })
 
@@ -54,13 +57,93 @@ vim.api.nvim_create_autocmd('ModeChanged', {
   end,
 })
 
+-- A register's keys one by one: a special key is three bytes (0x80 and two
+-- more), and its tail must not be taken for the letters it looks like.
+local function mr_split_keys(s)
+  local out, i = {}, 1
+  while i <= #s do
+    local n = s:byte(i) == 0x80 and 3 or 1
+    out[#out + 1] = s:sub(i, i + n - 1)
+    i = i + n
+  end
+  return out
+end
+
+-- The log with its gaps filled from what nvim recorded: each entry gets the
+-- keys on_key did not report after it, so the entries together are the
+-- recording again and the sessions' indexes still hold. A gap stays with the
+-- entry before it - the mapping that read the keys was typed before them -
+-- which keeps it ahead of the text of a session that starts there.
+--
+-- Nil when the log does not fit, or when a session's edge fits in more than
+-- one place (compared between the earliest and the latest fit): the text
+-- would then be a guess.
+local function mr_align(rec, recorded)
+  local want = mr_split_keys(recorded)
+  local entries = {}
+  for k, typed in ipairs(rec.log) do entries[k] = mr_split_keys(typed) end
+
+  local function fits(keys, at)
+    for j, key in ipairs(keys) do
+      if want[at + j - 1] ~= key then return false end
+    end
+    return true
+  end
+
+  local early, late = {}, {}
+  local at = 1
+  for k = 1, #entries do
+    while at + #entries[k] - 1 <= #want and not fits(entries[k], at) do at = at + 1 end
+    if at + #entries[k] - 1 > #want then return nil end
+    early[k] = at
+    at = at + #entries[k]
+  end
+  at = #want + 1
+  for k = #entries, 1, -1 do
+    at = at - #entries[k]
+    while at >= 1 and not fits(entries[k], at) do at = at - 1 end
+    if at < 1 then return nil end  -- cannot happen once the early pass fit
+    late[k] = at
+  end
+
+  for _, sn in ipairs(rec.sessions) do
+    -- The text goes in before the first key after the session's start, and
+    -- the session's own keys end at its exit key.
+    for _, k in ipairs({ sn.s + 1, sn.e }) do
+      if entries[k] ~= nil and early[k] ~= late[k] then return nil end
+    end
+  end
+
+  local filled = {}
+  for k = 1, #entries do
+    filled[k] = table.concat(want, '', k == 1 and 1 or late[k], (late[k + 1] or #want + 1) - 1)
+  end
+  return filled
+end
+
 local function mr_finish(rec)
   local reg = rec.reg:lower()
-  local plain = table.concat(rec.log)
   local current = vim.fn.getreg(reg)
-  if plain == '' or current:sub(-#plain) ~= plain then
-    -- The log does not reproduce what nvim recorded: leave it untouched.
-    return
+  local plain = table.concat(rec.log)
+  if plain == '' then return end
+  if current:sub(-#plain) ~= plain then
+    local filled = nil
+    if vim.startswith(current, rec.before) then
+      plain = current:sub(#rec.before + 1)
+      filled = mr_align(rec, plain)
+    end
+    if filled == nil then
+      -- The log cannot be placed in what nvim recorded: leave it untouched.
+      for _, sn in ipairs(rec.sessions) do
+        if sn.text ~= '' then
+          vim.api.nvim_echo({ { 'macro: inserted text not captured (the recorded keys could not be matched)',
+            'WarningMsg' } }, true, {})
+          break
+        end
+      end
+      return
+    end
+    rec.log = filled
   end
 
   local out, i, lost = {}, 1, false

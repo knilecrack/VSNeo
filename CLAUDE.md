@@ -695,8 +695,11 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   session's keys are replaced by `<C-r><C-o>="..."` - CTRL-R CTRL-O inserts
   literally with no auto-indent, and the Vimscript string escapes every
   byte outside printable ASCII (a raw 0x80 in a register reads back as a
-  special key). The rewrite happens only when the log reproduces nvim's
-  register byte for byte; otherwise the register is left as recorded.
+  special key). The rewrite happens only when the log can be placed
+  in nvim's register without doubt; otherwise the register is left as recorded
+  and a warning is echoed. From 0.13 on the log has gaps: `vim.on_key` never
+  hears the keys a mapping reads with `getchar()`, so `mr_align` fills them in
+  from the register.
   Replace-mode sessions are not rewritten. `tests/macro_insert_tests.lua`
   drives a child nvim over RPC, as production does: a feedkeys harness
   cannot mix typed and untyped keys (the typed mark covers the front of the

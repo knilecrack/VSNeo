@@ -104,6 +104,23 @@ internal sealed partial class NvimSession
                 if (NvimVersionWarning != null)
                 {
                     Log.Write("WARNING: " + NvimVersionWarning);
+
+                    // Through ext_messages to the status bar, and kept in
+                    // :messages. Before the companion sources the config: the
+                    // status bar holds one message, and an error in the
+                    // user's init file matters more than this one. A warning
+                    // that cannot be shown must not fail a working start.
+                    try
+                    {
+                        await client.RequestAsync(
+                            "nvim_echo", StartupRequestTimeout,
+                            new object[] { new object[] { "VSNeo: " + NvimVersionWarning, "WarningMsg" } },
+                            true, new Dictionary<string, object>()).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Log.Write("could not echo the nvim version warning", ex);
+                    }
                 }
             }
 
@@ -122,23 +139,6 @@ internal sealed partial class NvimSession
 
             Log.Write("state companion installed on channel " + channel
                       + " (protocol " + protocol + ")");
-
-            // Through ext_messages to the status bar, and kept in :messages.
-            // A warning that cannot be shown must not fail a working start.
-            if (NvimVersionWarning != null)
-            {
-                try
-                {
-                    await client.RequestAsync(
-                        "nvim_echo", StartupRequestTimeout,
-                        new object[] { new object[] { "VSNeo: " + NvimVersionWarning, "WarningMsg" } },
-                        true, new Dictionary<string, object>()).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    Log.Write("could not echo the nvim version warning", ex);
-                }
-            }
         }
         catch (Exception ex)
         {

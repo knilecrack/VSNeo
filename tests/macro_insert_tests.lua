@@ -149,5 +149,55 @@ run({ 'qi', 'A', { vs = '!' }, '<Esc>', 'j', 'q' })
 run({ '2@i' })
 eq(table.concat(lines(), ','), 'a!,b!,c!', 'counted replay')
 
+-- 10. A mapping that reads a character (surround plugins). From 0.13 on,
+-- on_key does not report keys getchar() consumed; the register has them.
+lua([[
+  vim.keymap.set('n', 'sd', function() vim.fn.getcharstr() end)
+  vim.keymap.set('n', 'sa', function()
+    vim.fn.getcharstr()
+    vim.api.nvim_feedkeys('A', 'n', false)
+  end)
+]])
+local function text(s) return '\18\15="' .. s .. '"\r' end
+scene({ 'one two', 'three four' })
+run({ 'qj', 'sd', '"', 'cw', { vs = 'NEW' }, '<Esc>', 'q' })
+eq(reg('j'), 'sd"cw' .. text('NEW') .. '\27', 'text kept after a mapping that reads a character')
+req('nvim_win_set_cursor', 0, { 2, 0 })
+run({ '@j' })
+eq(lines()[2], 'NEW four', 'and replays')
+
+-- Several of them, one read being a special key whose bytes end in the
+-- letters of another key (<Left> is 0x80 k l).
+scene({ 'one two', 'three four' })
+run({ 'qk', 'sd', '<Left>', 'A', { vs = '1' }, '<Esc>', 'sd', 'x', 'j', 'sd', 'l', 'A', { vs = '2' }, '<Esc>', 'q' })
+eq(reg('k'), 'sd\128klA' .. text('1') .. '\27sdxjsdlA' .. text('2') .. '\27', 'several gaps, two sessions')
+
+-- The character read is the insert key itself, and the mapping that reads it
+-- is the one that enters insert: the text still goes after the character.
+scene({ 'one' })
+run({ 'ql', 'sd', 'A', 'A', { vs = '!' }, '<Esc>', 'q' })
+eq(reg('l'), 'sdAA' .. text('!') .. '\27', 'read character equal to the insert key')
+scene({ 'one' })
+run({ 'qm', 'sa', 'A', { vs = '!' }, '<Esc>', 'q' })
+eq(lines()[1], 'one!', 'the mapping entered insert')
+eq(reg('m'), 'saA' .. text('!') .. '\27', 'mapping that reads and then enters insert')
+
+-- Appended to a register: the earlier part is not searched for the keys.
+scene({ 'one two' })
+run({ 'qn', 'sd', 'c', 'w', 'q' })
+run({ 'qN', 'sd', '"', 'cw', { vs = 'Z' }, '<Esc>', 'q' })
+eq(reg('n'), 'sdcw' .. 'sd"cw' .. text('Z') .. '\27', 'append with a gap')
+
+-- 11. Q replays the last recording, on 0.13 too, where nvim's own Q leaves a
+-- second cursor Visual Studio does not show; zq must not place any either.
+scene({ 'aaaa', 'bbbb', 'cccc', 'dddd' })
+run({ 'qo', 'x', 'q', 'j', 'Q', 'j', '2Q' })
+eq(table.concat(lines(), ','), 'aaa,bbb,cc,dddd', 'Q replays, with a count')
+run({ 'V', 'Q' })
+eq(lines()[3], 'c', 'visual Q replays on the line')
+scene({ 'aaaa', 'bbbb', 'cccc' })
+run({ 'zqj', '<Esc>', 'gg', 'v', 'Q', '<Esc>', 'x' })
+eq(table.concat(lines(), ','), 'aa,bbbb,cccc', 'charwise Q replays once, and no other cursor edits along')
+
 vim.fn.jobstop(chan)
 print('macro_insert_tests: ALL OK')

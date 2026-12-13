@@ -76,6 +76,13 @@ internal sealed partial class NvimStateHub
     public int Scrolloff { get; private set; }
 
     /// <summary>
+    /// vim.g.vsneo_edge_jump: with scrolloff 0, j/k off the window edge
+    /// jumps half a screen (ViewportSynchronizer.AmplifyEdgeScroll) instead
+    /// of scrolling one line as Vim does.
+    /// </summary>
+    public bool EdgeJump { get; private set; }
+
+    /// <summary>
     /// vsneo_linenumbers is [number, relativenumber], 0/1 each, pushed after
     /// the rc and on every OptionSet for either option.
     /// </summary>

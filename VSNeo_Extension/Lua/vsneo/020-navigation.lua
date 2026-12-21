@@ -624,6 +624,8 @@ _G.vsneo = {
   -- flattened to a single line and capped; the popup is a reminder, not
   -- a full register editor.
   registers = function()
+    -- No rows, no popup (VsNeoKeyProcessor.FetchPeek): the off switch.
+    if vim.g.vsneo_register_peek == false then return {} end
     local names = { '"', '-', '.', ':', '/', '%', '+', '*' }
     for c = string.byte('0'), string.byte('9') do names[#names + 1] = string.char(c) end
     for c = string.byte('a'), string.byte('z') do names[#names + 1] = string.char(c) end

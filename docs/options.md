@@ -334,6 +334,7 @@ vim.keymap.set('n', '<leader>j', function() vsneo.jump_words() end, { desc = 'Ju
 | Option | Default | |
 |---|---|---|
 | `vim.g.vsneo_undo_flash` | `true` | `u` and `Ctrl+R` briefly highlight the text they changed. `false` turns it off. |
+| `vim.g.vsneo_register_peek` | `true` | `"` in normal or visual mode shows the registers' contents. `false` turns the popup off; `"` itself still works. |
 | `vim.g.vsneo_seeky_prompt_normal` | `false` | In the Seeky picker, Escape leaves the prompt for a normal mode (`j`/`k` move, `gg`/`G` jump to the ends, `i`/`a` go back to typing) and a second Escape closes. Off: one Escape closes. |
 
 ## Escape
@@ -658,7 +659,7 @@ Rebind any of these in your rc.
 | `<C-n>` / `<C-p>` in insert | Next / previous item in an open completion list; with none open, opens one (`Edit.CompleteWord`). Visual Studio's own Ctrl+N (new file) and Ctrl+P are unbound for this. An `imap <C-n>` of yours wins while no popup is open (with one open, insert mappings never run, so the list walk wins); `:Sethandler <C-n> i:vim` wins always. |
 | `<C-6>` / `<C-^>` | Alternate document, repeated presses walk further back |
 | `gb` | Labeled jump to any open tab |
-| `"` | Register peek popup |
+| `"` | Register peek popup (`vim.g.vsneo_register_peek = false` turns it off) |
 | `s` | Vim's own (`cl`) by default. With `vim.g.vsneo_s_jump` set (see Jump labels): a labeled jump. `'flash'`: type characters, then the label; the text being searched is dimmed while labels are up. `'words'`: every word start in the window gets a label at once, with nothing to type first and no dimming; the nearest words take one key, the rest two (a prefix, after which only its words stay labeled), and any key that is no label cancels. Labels are the 26 lowercase letters, then the uppercase ones, then two keys (`;a` ... `;z`): 78 in all, nearest matches first. While a macro records or runs, labels stand down and `s` is Vim's own (`cl`), so the register replays |
 | `f` / `F` / `t` / `T` | As in Vim; with several matches on the line, labels pick one. No labels while a macro records or runs, so a recorded `fx` replays as Vim's `fx`. With `vim.g.vsneo_jump_char_window = true` (off by default) they work as flash.nvim's char mode with `jump_labels`: across the lines of the visible window in the motion's direction, the cursor goes to the first match at once and the further ones get labels. Any key that is not a label runs as itself, and `h` `j` `k` `l` `i` `a` `r` `d` `c` are never labels, so `fpj` or `fpi` need no Escape. Case follows `'ignorecase'`/`'smartcase'`, `t`/`T` stop one character short (a match with no character on that side of its line is passed over), and `;`/`,` continue from the landing as native repeats, which match the typed case only (with more than 41 further matches `;` starts a two-key label instead). The motion's own key repeats too, as in flash: after `fp`, `f` goes to the next match and `F` to the previous, across lines and past the window, until another key is typed or the cursor moves some other way. Counts, macros and operators (`dfx`) stay Vim's own |
 | `ZZ` / `ZQ` | Close the document |

@@ -149,6 +149,7 @@ internal sealed class SmoothScroller
     private bool _wheel;         // the running glide is the wheel's, in pixels
     private double _wheelLeft;   // pixels still to scroll, positive is down
     private int _wheelNoted = -1; // the topline nvim was last told this glide ends on
+    private int _wheelCaret;     // where the caret was when this glide began
 
     /// <summary>
     /// A mouse-wheel scroll of <paramref name="rows"/> rows (positive is
@@ -179,6 +180,7 @@ internal sealed class SmoothScroller
         {
             Cancel();
             _wheel = true;
+            _wheelCaret = _view.Caret.Position.BufferPosition.Position;
         }
 
         _wheelLeft += rows * _view.LineHeight;
@@ -244,6 +246,19 @@ internal sealed class SmoothScroller
             // lays nothing out.
             Cancel();
             _view.ViewScroller.ScrollViewportVerticallyByPixels(-x);
+
+            // A key moved the caret during the glide (KeepScrollPadding and
+            // EnsureVisible both stand aside then): nvim placed it in the
+            // window it was told of, but the view can hold fewer rows than
+            // that (CodeLens), and the caret was left under the last one.
+            // A caret the wheel merely scrolled away from stays where it is.
+            // Not in visual mode: the caret is parked at the selection's end.
+            if (_view.Caret.Position.BufferPosition.Position != _wheelCaret
+                && VSNeo_ExtensionPackage.Session?.State?.Mode != Nvim.VimMode.Visual)
+            {
+                _view.Caret.EnsureVisible();
+            }
+
             ViewportSynchronizer.Instance?.WheelLanded(_view);
             return;
         }
@@ -288,6 +303,9 @@ internal sealed class SmoothScroller
     /// </summary>
     public EdgeStepResult EdgeStep(int cursorLine, int padding, bool below)
     {
+        // A wheel glide stopped here leaves the view at a pixel offset: at
+        // rest, but with a row cut off at each end.
+        bool offGrid = _wheel;
         if (_wheel)
         {
             // Only the follow-scroll gets here under a wheel glide (nvim
@@ -340,7 +358,13 @@ internal sealed class SmoothScroller
                 return EdgeStepResult.None;
             }
 
-            rows = _restRows = last - restFirst + 1;
+            // Not from a wheel glide stopped mid-flight: that layout counts
+            // a row short too, and the j that stopped it landed the view a
+            // line past nvim's window. The last count at rest stands.
+            if (!offGrid)
+            {
+                rows = _restRows = last - restFirst + 1;
+            }
         }
 
         int cursor = VisualLineOf(cursorLine);

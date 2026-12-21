@@ -608,7 +608,10 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   on the window the wheel is headed for. `KeepScrollPadding` stands aside
   while the wheel glides: nvim moving its cursor into that window's
   'scrolloff' rows is not an edge step, and taking it for one cancelled the
-  glide short of the topline nvim held.
+  glide short of the topline nvim held. A caret that a key moved during the
+  glide is brought on screen at the landing (CodeLens: the view can hold
+  fewer rows than the window nvim placed it in); one the wheel merely
+  scrolled away from stays put.
   Across a document switch nvim's window still shows the document being left
   until `nvim_win_set_buf` returns (`TextViewCreationListener.SwitchingNvimBuffer`):
   caret and viewport pushes wait and nvim's reports are dropped meanwhile -

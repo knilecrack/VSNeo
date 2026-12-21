@@ -27,6 +27,26 @@ internal static class NvimLaunch
         + "vim.opt.rtp = vim.tbl_filter(function(d) local n = vim.fs.normalize(d):lower() "
         + "return n ~= c and n ~= c .. '/after' end, vim.opt.rtp:get())";
 
+    /// <summary>
+    /// The nvim.exe a configured path means. A folder is an easy thing to
+    /// paste there, and starting one fails with a bare "Access is denied":
+    /// take the nvim.exe in it, or in its bin\ (nvim's install folder). With
+    /// neither, the missing nvim.exe is returned, so the failure names it.
+    /// </summary>
+    public static string ResolveExecutable(string path)
+    {
+        path = path.Trim().Trim('"').Trim();
+        // Rooted only: a bare "nvim" is a PATH lookup, whatever folder of that
+        // name happens to sit in devenv's working directory.
+        if (!Directory.Exists(path) || !Path.IsPathRooted(path))
+        {
+            return path;
+        }
+
+        string inBin = Path.Combine(path, "bin", "nvim.exe");
+        return File.Exists(inBin) ? inBin : Path.Combine(path, "nvim.exe");
+    }
+
     public static string Arguments(string pipeName)
     {
         // -u NORC: the user's init is not sourced by nvim's startup but by the

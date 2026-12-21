@@ -30,8 +30,9 @@ a Neovide config ports by renaming.
 ## Startup, restart and diagnostics
 
 **Tools > Options > VSNeo > General > Neovim path** is the full path to
-`nvim.exe`. Empty (the default) uses `VSNEO_NVIM_PATH`, then `nvim.exe` on
-`PATH`. A changed path takes effect the next time Neovim starts.
+`nvim.exe`, or to the folder it is in (Neovim's install folder works too: its
+`bin\nvim.exe` is used). Empty (the default) uses `VSNEO_NVIM_PATH`, then
+`nvim.exe` on `PATH`. A changed path takes effect the next time Neovim starts.
 
 The Neovim path and the config directory are each resolved the same way, and
 only the first one found is used - they are never combined:
@@ -750,7 +751,7 @@ A Tools > Options value always wins over its variable; the full order is under
 
 | Variable | |
 |---|---|
-| `VSNEO_NVIM_PATH` | Full path to `nvim.exe` when Tools > Options > VSNeo > Neovim path is empty and it is not on `PATH`. |
+| `VSNEO_NVIM_PATH` | Full path to `nvim.exe`, or the folder it is in, when Tools > Options > VSNeo > Neovim path is empty and it is not on `PATH`. |
 | `VSNEO_CONFIG` | The Neovim config directory when Tools > Options > VSNeo > Config directory is empty. Default `%LOCALAPPDATA%\vsneo`. |
 | `VSNEO_TRACE_KEYS` | `1` logs every key decision to `%TEMP%\vsneo.log` (diagnostics). |
 

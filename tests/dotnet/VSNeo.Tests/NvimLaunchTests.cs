@@ -1,3 +1,4 @@
+using System.IO;
 using VSNeo_Extension.Nvim;
 using Xunit;
 
@@ -94,5 +95,33 @@ public class NvimLaunchTests
         Assert.Contains("\"" + NvimLaunch.HideConfigDirectory + "\"", args);
         Assert.DoesNotContain("\"", NvimLaunch.HideConfigDirectory);
         Assert.EndsWith(@"--listen \\.\pipe\vsneo-x", args);
+    }
+
+    [Fact]
+    public void A_folder_means_the_nvim_inside_it()
+    {
+        string root = Directory.CreateTempSubdirectory("vsneo-launch").FullName;
+        try
+        {
+            string bin = Path.Combine(root, "bin");
+            string exe = Path.Combine(bin, "nvim.exe");
+            Directory.CreateDirectory(bin);
+            File.WriteAllText(exe, string.Empty);
+
+            Assert.Equal(exe, NvimLaunch.ResolveExecutable(exe));
+            Assert.Equal(exe, NvimLaunch.ResolveExecutable(" \"" + exe + "\" "));
+            Assert.Equal(exe, NvimLaunch.ResolveExecutable(bin));
+            Assert.Equal(exe, NvimLaunch.ResolveExecutable(bin + Path.DirectorySeparatorChar));
+            Assert.Equal(exe, NvimLaunch.ResolveExecutable(root));
+            Assert.Equal("nvim.exe", NvimLaunch.ResolveExecutable("nvim.exe"));
+
+            // No nvim in it: the missing file, so the error names it.
+            File.Delete(exe);
+            Assert.Equal(Path.Combine(root, "nvim.exe"), NvimLaunch.ResolveExecutable(root));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 }

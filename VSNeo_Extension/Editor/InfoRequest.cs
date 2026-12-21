@@ -32,7 +32,7 @@ internal static class InfoRequest
         text.AppendLine("  extension:      " + ExtensionVersion);
         text.AppendLine("  visual studio:  " + (VSNeo_ExtensionPackage.VisualStudioVersion ?? "unknown"));
         text.AppendLine("  session:        " + DescribeSession(session));
-        text.AppendLine("  neovim:         " + (session?.NvimPath ?? VSNeo_ExtensionPackage.ResolveNvimPath())
+        text.AppendLine("  neovim:         " + (session?.NvimPath ?? VSNeo_ExtensionPackage.ConfiguredNvimPath())
                          + " (" + (session?.NvimVersion ?? "not connected") + ")");
         if (session?.NvimVersionWarning is string versionWarning)
         {

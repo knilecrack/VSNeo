@@ -35,7 +35,11 @@ internal sealed partial class CustomCursorAdornment
 
             // Unstyled, only the end-of-line block (see the class summary).
             bool styled = state.CursorStyleEnabled;
-            if (!styled && !NeedsEndOfLineBlock(state.Mode))
+            // Several carets in insert: Visual Studio draws them all, and
+            // hiding its caret may hide the extra ones too; this draws one.
+            if ((!styled && !NeedsEndOfLineBlock(state.Mode))
+                || (state.Mode == VimMode.Insert
+                    && (_view as ITextView2)?.MultiSelectionBroker?.HasMultipleSelections == true))
             {
                 Deactivate();
                 return;

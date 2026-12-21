@@ -102,6 +102,53 @@ internal sealed partial class NvimSession
                 }
 
                 break;
+            case "vsneo_multi_carets":
+                // [primary index, flat {row, startByte, endByte, pad} per
+                // caret]: vsneo.multi_caret / vsneo.block_carets, 0-based,
+                // end exclusive; pad > 0 spaces to append first, -1 the span
+                // to delete first (CursorSynchronizer.MultiCaret), then the
+                // buffer's path: the carets are for that document only.
+                if (args != null && args.Length > 1 && args[1] is object[] matches)
+                {
+                    try
+                    {
+                        var flat = new int[matches.Length];
+                        for (int i = 0; i < flat.Length; i++)
+                        {
+                            flat[i] = Convert.ToInt32(matches[i]);
+                        }
+
+                        MultiCaretsRequested?.Invoke(Convert.ToInt32(args[0]), flat, args.Length > 2 ? args[2] as string : null);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("malformed vsneo_multi_carets", ex);
+                    }
+                }
+
+                break;
+            case "vsneo_mcursors":
+                // [path, flat {row, byte col}]: nvim's own multiple cursors
+                // (:h multicursor), 0-based; empty when there are none.
+                if (args != null && args.Length > 1 && args[0] is string mcPath && args[1] is object[] mcFlat)
+                {
+                    try
+                    {
+                        var flat = new int[mcFlat.Length];
+                        for (int i = 0; i < flat.Length; i++)
+                        {
+                            flat[i] = Convert.ToInt32(mcFlat[i]);
+                        }
+
+                        MCursorsChanged?.Invoke(mcPath, flat);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("malformed vsneo_mcursors", ex);
+                    }
+                }
+
+                break;
             case "vsneo_focus":
                 if (args != null && args.Length > 0)
                 {

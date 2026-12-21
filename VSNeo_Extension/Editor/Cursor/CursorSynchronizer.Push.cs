@@ -27,6 +27,8 @@ internal sealed partial class CursorSynchronizer
         {
             return;
         }
+
+        FlushHeldTypingBeforeKey(view);
         // Replace mode typed through nvim, so the caret is the one lagging.
         if (VSNeo_ExtensionPackage.Session?.State.Mode == VimMode.Replace)
         {

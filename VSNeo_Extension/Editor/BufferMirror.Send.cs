@@ -281,10 +281,14 @@ internal sealed partial class BufferMirror
     internal static event Action<ITextBuffer>? Primed;
 
     /// <summary>
-    /// Past this many separate spans, one whole-buffer call is cheaper than the
-    /// round trips. Format-document and find-replace-all land here.
+    /// Past this many separate spans, the whole buffer goes instead. The spans
+    /// travel as one call, so the cost is nvim's: one change event each. High
+    /// on purpose: a whole-buffer write throws every extmark in nvim's copy to
+    /// one place, its own multiple cursors among them, and typing at more
+    /// carets than this was such a write per key. vsneo.multi_caret's cap is
+    /// the same number.
     /// </summary>
-    private const int MaxSpansPerEdit = 64;
+    private const int MaxSpansPerEdit = 1000;
 
     private void OnBufferChanged(object sender, TextContentChangedEventArgs e)
     {

@@ -49,6 +49,7 @@ internal static class KeyBindingCleaner
         "Ctrl+I",   // jumplist forward; VS Edit.IncrementalSearch
         "Ctrl+N",   // completion next (insert), line down, cmdline next; VS File.NewFile
         "Ctrl+P",   // completion previous (insert), line up, cmdline previous; VS File.Print
+        "Ctrl+L",   // clear nvim's multiple cursors (0.13), redraw; VS Edit.LineCut
     };
 
     /// <summary>

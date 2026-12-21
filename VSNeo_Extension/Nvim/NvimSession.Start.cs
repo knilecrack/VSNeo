@@ -34,6 +34,7 @@ internal sealed partial class NvimSession
         ConfigDirectory = NvimLaunch.ConfigDirectory(configDirectory, Environment.GetEnvironmentVariable);
         ConfigFile = FindConfigFile(ConfigDirectory);
         NvimVersion = null;
+        NvimVersionWarning = null;
         StartupFailure = null;
 
         NvimRpcClient? client = null;
@@ -79,8 +80,9 @@ internal sealed partial class NvimSession
                 throw new InvalidOperationException("nvim_get_api_info returned nothing usable");
             }
 
+            bool prerelease = false;
             Version? version = apiInfo.Length > 1
-                ? ParseVersion(apiInfo[1] as IDictionary<string, object?>)
+                ? ParseVersion(apiInfo[1] as IDictionary<string, object?>, out prerelease)
                 : null;
             if (version == null)
             {
@@ -90,12 +92,35 @@ internal sealed partial class NvimSession
             }
             else
             {
-                NvimVersion = version.ToString(3);
-                if (version < MinNvimVersion)
+                NvimVersion = NvimVersionSupport.Describe(version, prerelease);
+                Log.Write("nvim version " + NvimVersion);
+                string? refusal = NvimVersionSupport.Refusal(version, prerelease, nvimPath);
+                if (refusal != null)
                 {
-                    throw new InvalidOperationException(
-                        "Neovim " + MinNvimVersion.ToString(2) + " or newer is required; "
-                        + nvimPath + " reports " + NvimVersion + ".");
+                    throw new InvalidOperationException(refusal);
+                }
+
+                NvimVersionWarning = NvimVersionSupport.Warning(version, prerelease);
+                if (NvimVersionWarning != null)
+                {
+                    Log.Write("WARNING: " + NvimVersionWarning);
+
+                    // Through ext_messages to the status bar, and kept in
+                    // :messages. Before the companion sources the config: the
+                    // status bar holds one message, and an error in the
+                    // user's init file matters more than this one. A warning
+                    // that cannot be shown must not fail a working start.
+                    try
+                    {
+                        await client.RequestAsync(
+                            "nvim_echo", StartupRequestTimeout,
+                            new object[] { new object[] { "VSNeo: " + NvimVersionWarning, "WarningMsg" } },
+                            true, new Dictionary<string, object>()).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Log.Write("could not echo the nvim version warning", ex);
+                    }
                 }
             }
 
@@ -121,6 +146,13 @@ internal sealed partial class NvimSession
             if (ex is TimeoutException)
             {
                 StartupFailure += " Config directory: " + ConfigDirectory + ".";
+            }
+
+            // An untested nvim is the likeliest cause of a companion error
+            // (0.13 dropped an event it registered); say so up front.
+            if (NvimVersionWarning != null)
+            {
+                StartupFailure = NvimVersionWarning + " " + StartupFailure;
             }
 
             Log.Write("nvim start FAILED: " + StartupFailure, ex);
@@ -226,9 +258,11 @@ internal sealed partial class NvimSession
     /// <summary>
     /// "version" from nvim_get_api_info's metadata: {major, minor, patch,
     /// prerelease, api_level, ...}. Null when the map is absent or useless.
+    /// A nightly reports the next release's number with prerelease true.
     /// </summary>
-    private static Version? ParseVersion(IDictionary<string, object?>? metadata)
+    private static Version? ParseVersion(IDictionary<string, object?>? metadata, out bool prerelease)
     {
+        prerelease = false;
         if (metadata == null
             || !metadata.TryGetValue("version", out object? raw)
             || raw is not IDictionary<string, object?> version)
@@ -245,6 +279,8 @@ internal sealed partial class NvimSession
         {
             return null;
         }
+
+        prerelease = version.TryGetValue("prerelease", out object? pre) && pre is true;
 
         return new Version(major, minor, Math.Max(Field("patch"), 0));
     }

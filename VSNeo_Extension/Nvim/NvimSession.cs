@@ -40,8 +40,14 @@ internal sealed partial class NvimSession : IDisposable
     /// </summary>
     public string? ConfigFile { get; private set; }
 
-    /// <summary>"major.minor.patch" from nvim_get_api_info, null before it or if unreadable.</summary>
+    /// <summary>"major.minor.patch" (plus "-dev" for a prerelease) from nvim_get_api_info, null before it or if unreadable.</summary>
     public string? NvimVersion { get; private set; }
+
+    /// <summary>
+    /// Set when the running nvim is outside the tested release (see
+    /// NvimVersionSupport.Warning); null for a tested one or before start.
+    /// </summary>
+    public string? NvimVersionWarning { get; private set; }
 
     /// <summary>
     /// One-line reason the last StartAsync failed, for the status bar and
@@ -51,12 +57,6 @@ internal sealed partial class NvimSession : IDisposable
 
     /// <summary>The breaker's last transport/startup fault, surfaced by diagnostics.</summary>
     public Exception? LastFault => _breaker.LastFault;
-
-    /// <summary>
-    /// The companion uses vim.on_key's typed argument (macros), extmarks and
-    /// vim.fs; 0.10 is the first release that carries all of them.
-    /// </summary>
-    private static readonly Version MinNvimVersion = new(0, 10);
 
     // Dispose can land while StartAsync is still awaiting nvim's startup
     // requests (Visual Studio closing seconds after launch). StartAsync
@@ -144,6 +144,12 @@ internal sealed partial class NvimSession : IDisposable
         public int EndRow { get; }
         public int EndByte { get; }
     }
+
+    /// <summary>Raised on the RPC thread for vsneo_multi_carets: the primary caret's index, {row, startByte, endByte, pad} per caret, the buffer's path.</summary>
+    public event Action<int, int[], string?>? MultiCaretsRequested;
+
+    /// <summary>Raised on the RPC thread for vsneo_mcursors: a document's path, then {row, byte col} per nvim multicursor.</summary>
+    public event Action<string, int[]>? MCursorsChanged;
 
     /// <summary>Raised on the RPC thread for vsneo_range_action.</summary>
     public event Action<RangeAction>? RangeActionRequested;

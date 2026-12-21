@@ -334,6 +334,7 @@ internal sealed partial class NvimStateHub
 
         Infrastructure.Log.Write(
             "mode: " + (raw == null ? string.Empty : "\"" + raw + "\" ") + "-> " + effective);
+        Volatile.Write(ref _modeTick, Environment.TickCount);
         _mode = (int)effective;
         Interlocked.Increment(ref _modeSequence);
         ModeChanged?.Invoke(effective);

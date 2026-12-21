@@ -21,6 +21,7 @@ internal sealed partial class NvimStateHub
     public KeyRoutingRules Routing { get; } = new KeyRoutingRules();
     private int _pushedMode = (int)VimMode.Normal;  // last mode the companion pushed; read thread only
     private int _modeSequence;                      // effective-mode transition count; PublishMode only
+    private int _modeTick;                          // TickCount of the last transition; PublishMode only
     private long _cursor = -1;
     private long _topLine = -1;
 
@@ -45,6 +46,12 @@ internal sealed partial class NvimStateHub
     /// is indistinguishable from "the excursion never happened".
     /// </summary>
     public int ModeSequence => Volatile.Read(ref _modeSequence);
+
+    /// <summary>
+    /// TickCount when nvim's last mode transition arrived, taken on the RPC
+    /// read thread: a stalled UI thread does not make it late.
+    /// </summary>
+    public int ModeTick => Volatile.Read(ref _modeTick);
 
     private readonly PromptState _prompt;
     private readonly SearchState _search = new();

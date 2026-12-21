@@ -587,4 +587,3 @@ vim.api.nvim_create_autocmd({ 'BufEnter', 'TextChanged' }, {
 -- preserves the lowercase spelling. The position guard stops it rewriting a
 -- 'vsc' that appears later in the line, e.g. inside :s/vsc/x/.
 local vs_command_names = {}
-

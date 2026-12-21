@@ -152,12 +152,14 @@ Neovide's cursor animation: the cursor smears from where it was to where it is.
 For scrolls nvim asks for (`<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `zz`, `zt`,
 `zb`, `<C-e>`, `<C-y>`, far jumps), and for `j`/`k` past the window edge,
 which glides with its own, shorter length: a held key retargets the glide
-on every repeat, and the view trails the cursor by about half the length.
-Mouse-wheel scrolling stays Visual Studio's.
+on every repeat, and the view never trails far enough to hide the cursor
+line (at most `scrolloff` plus half a row).
+The mouse wheel glides on the same spring and length; Ctrl+wheel (zoom),
+Shift+wheel and a "one screen per notch" wheel setting stay Visual Studio's.
 
 | Option | Default | |
 |---|---|---|
-| `vim.g.vsneo_scroll_animation_length` | `0.3` | Seconds. `0` = instant. |
+| `vim.g.vsneo_scroll_animation_length` | `0.3` | Seconds, also for the mouse wheel. `0` = instant, and Visual Studio's own wheel. |
 | `vim.g.vsneo_scroll_edge_animation_length` | `0.1` | Seconds, for `j`/`k` past the window edge. `0` = instant one-line steps. Independent of the length above. Much past `0.15` and a held key outruns the view. |
 | `vim.g.vsneo_scroll_animation_far_lines` | `1` | Past one screen, only the last N lines animate, so `G` in a long file is not a slow ride. |
 | `vim.g.vsneo_edge_jump` | `false` | `true`: with `scrolloff` 0, `j`/`k` past the window edge jumps half a screen instead of scrolling one line. Read at startup and on `:source`. |
@@ -338,6 +340,7 @@ vim.keymap.set('n', '<leader>j', function() vsneo.jump_words() end, { desc = 'Ju
 | Option | Default | |
 |---|---|---|
 | `vim.g.vsneo_undo_flash` | `true` | `u` and `Ctrl+R` briefly highlight the text they changed. `false` turns it off. |
+| `vim.g.vsneo_register_peek` | `true` | `"` in normal or visual mode shows the registers' contents. `false` turns the popup off; `"` itself still works. |
 | `vim.g.vsneo_seeky_prompt_normal` | `false` | In the Seeky picker, Escape leaves the prompt for a normal mode (`j`/`k` move, `gg`/`G` jump to the ends, `i`/`a` go back to typing) and a second Escape closes. Off: one Escape closes. |
 
 ## Escape
@@ -611,14 +614,14 @@ Rebind any of these in your rc.
 | visual `+` / `-` | Expand the selection to the enclosing syntax node / shrink it back (`Edit.ExpandSelection` / `Edit.ContractSelection`, the language service's semantic selection, like nvim-treesitter's incremental selection). The new selection becomes nvim's visual selection. Only if your rc leaves them unmapped in visual mode. |
 | `gc{motion}`, `gcc`, visual `gc` | Comment or uncomment with Visual Studio (`Edit.CommentSelection`) as a real operator: `gcap`, `gc3j`, `gcc`. Counts and `.` work. Only if your rc leaves `gc` unmapped. |
 | `={motion}`, `==`, visual `=` | Format with the language service (`Edit.FormatSelection`) instead of nvim's `'indentexpr'`, which is not Roslyn's formatter: `=i{`, `==`, `=G`. Only if your rc leaves `=` unmapped. |
-| `<C-o>` / `<C-i>` (and `<Tab>`) | Visual Studio's navigate backward / forward |
+| `<C-o>` / `<C-i>` (and `<Tab>`) | Visual Studio's navigate backward / forward. The landing line is centered, as are `gd`, `gD`, `gi`, `[d` and `]d` (and `:Vsc` of the same commands) |
 | `zf` | Create a fold (a real Visual Studio outlining region) |
 | `u` / `<C-r>` | Visual Studio's undo / redo (nvim's undo tree is not used). A change through insert mode undoes and redoes as one step, as in Vim: `c3wXYZ<Esc>` then `u` restores the three words. Ctrl+Z inside insert mode stays Visual Studio's own word-sized step. |
 | `<C-w>` family, `:split`, `:vsplit` | Visual Studio's tab groups and splits |
 | `<C-n>` / `<C-p>` in insert | Next / previous item in an open completion list; with none open, opens one (`Edit.CompleteWord`). Visual Studio's own Ctrl+N (new file) and Ctrl+P are unbound for this. An `imap <C-n>` of yours wins while no popup is open (with one open, insert mappings never run, so the list walk wins); `:Sethandler <C-n> i:vim` wins always. |
 | `<C-6>` / `<C-^>` | Alternate document, repeated presses walk further back |
 | `gb` | Labeled jump to any open tab |
-| `"` | Register peek popup |
+| `"` | Register peek popup (`vim.g.vsneo_register_peek = false` turns it off) |
 | `s` | Vim's own (`cl`) by default. With `vim.g.vsneo_s_jump` set (see Jump labels): a labeled jump. `'flash'`: type characters, then the label; the text being searched is dimmed while labels are up. `'words'`: every word start in the window gets a label at once, with nothing to type first and no dimming; the nearest words take one key, the rest two (a prefix, after which only its words stay labeled), and any key that is no label cancels. Labels are the 26 lowercase letters, then the uppercase ones, then two keys (`;a` ... `;z`): 78 in all, nearest matches first. While a macro records or runs, labels stand down and `s` is Vim's own (`cl`), so the register replays |
 | `f` / `F` / `t` / `T` | As in Vim; with several matches on the line, labels pick one. No labels while a macro records or runs, so a recorded `fx` replays as Vim's `fx`. With `vim.g.vsneo_jump_char_window = true` (off by default) they work as flash.nvim's char mode with `jump_labels`: across the lines of the visible window in the motion's direction, the cursor goes to the first match at once and the further ones get labels. Any key that is not a label runs as itself, and `h` `j` `k` `l` `i` `a` `r` `d` `c` are never labels, so `fpj` or `fpi` need no Escape. Case follows `'ignorecase'`/`'smartcase'`, `t`/`T` stop one character short (a match with no character on that side of its line is passed over), and `;`/`,` continue from the landing as native repeats, which match the typed case only (with more than 41 further matches `;` starts a two-key label instead). The motion's own key repeats too, as in flash: after `fp`, `f` goes to the next match and `F` to the previous, across lines and past the window, until another key is typed or the cursor moves some other way. Counts, macros and operators (`dfx`) stay Vim's own |
 | `ZZ` / `ZQ` | Close the document |

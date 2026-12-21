@@ -546,6 +546,16 @@ internal sealed partial class CursorSynchronizer
             return false;
         }
 
+        // Not under a wheel glide: nvim did not scroll for this step - it
+        // moved its cursor into the window the wheel is headed for (the
+        // 'scrolloff' rows of the noted landing, or a j mid-flick). An edge
+        // step cancels the wheel, and the view stopped short of the topline
+        // nvim had been told: a notch mostly eaten, a touchpad crawling.
+        if (SmoothScroller.IsWheeling(view))
+        {
+            return false;
+        }
+
         // Instant or nothing: false lets EnsureVisible still bring a long
         // line's caret column into view horizontally.
         return SmoothScroller.For(view).EdgeStep(toLine, state.Scrolloff, step > 0)

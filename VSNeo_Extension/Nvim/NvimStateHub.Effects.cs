@@ -31,7 +31,7 @@ internal sealed partial class NvimStateHub
 
     /// <summary>
     /// vsneo_scroll_edge_animation_length: the glide of one j/k step past
-    /// the window edge (SmoothScroller.GlideToShow), 0 = instant. Short by
+    /// the window edge (SmoothScroller.EdgeStep), 0 = instant. Short by
     /// default: a held key retargets it every repeat, and the view trails
     /// the caret by about half of it.
     /// </summary>

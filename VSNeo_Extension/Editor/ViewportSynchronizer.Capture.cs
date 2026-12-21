@@ -182,6 +182,17 @@ internal sealed partial class ViewportSynchronizer
             return;
         }
 
+        // nvim's window still shows the document being left: this view's
+        // topline and caret would be applied to that buffer (and clamped).
+        // Retry once the switch has reached nvim.
+        if (TextViewCreationListener.SwitchingNvimBuffer)
+        {
+            try
+            { _debounce.Change(DebounceMs, Timeout.Infinite); }
+            catch (ObjectDisposedException) { }
+            return;
+        }
+
         int height = Volatile.Read(ref _pendingHeight);
         int width = Volatile.Read(ref _pendingWidth);
         int top = Volatile.Read(ref _pendingTop);

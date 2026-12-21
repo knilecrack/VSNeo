@@ -33,6 +33,14 @@ internal sealed partial class CursorSynchronizer
         // the snap-back (TextViewCreationListener) restores the expected
         // buffer. The hub path and the expected path are both normalized
         // with GetFullPath.
+        // Visual Studio's own switch, not yet made in nvim: the report is the
+        // previous document's cursor, and the view is already the new one.
+        if (TextViewCreationListener.SwitchingNvimBuffer)
+        {
+            Volatile.Write(ref _pending, -1);
+            return;
+        }
+
         var expected = TextViewCreationListener.ExpectedNvimPath;
         if (expected != null)
         {
@@ -219,6 +227,16 @@ internal sealed partial class CursorSynchronizer
 
         // Disabled, the caret is plain Visual Studio's (OnSettingsChanged).
         if (!VSNeoSettings.Enabled)
+        {
+            return;
+        }
+
+        // A report queued before a switch and applied after it: <C-o>'s own
+        // key push (the definition's line) reached the dispatcher, Visual
+        // Studio navigated back in the same UI-thread turn, and the apply then
+        // put the previous file's line onto the document returned to. The
+        // switch pushes this view's caret itself once nvim shows it.
+        if (TextViewCreationListener.SwitchingNvimBuffer)
         {
             return;
         }

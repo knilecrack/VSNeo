@@ -54,6 +54,18 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
     // (and the replayed keys) on the document the user just left.
     private static int s_switchesInFlight;
 
+    // Switches whose nvim_win_set_buf has not returned: nvim's window still
+    // shows the previous document. A caret or viewport pushed then lands in
+    // that buffer (out of range when the new caret is past its end, else
+    // clamped), and the cursor and topline nvim reports back were applied to
+    // the new view - gd into another file landing at its top, <C-o> leaving
+    // the target off screen. Pushes wait and reports drop until it is 0.
+    private static int s_setBufPending;
+
+    /// <summary>True while nvim's window still shows the document being left. Any thread.</summary>
+    internal static bool SwitchingNvimBuffer =>
+        System.Threading.Volatile.Read(ref s_setBufPending) > 0;
+
     /// <summary>The buffer nvim's window shows, for the mirror's insert-session undo grouping. UI thread only.</summary>
     internal static Microsoft.VisualStudio.Text.ITextBuffer? ShownBuffer => s_shownBuffer;
 
@@ -393,15 +405,24 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
 
         WatchBufferSwitches(session);
 
+        // Refocusing the document nvim is already showing costs nothing. Focus
+        // bounces constantly - Solution Explorer, the find box, any tool window -
+        // and each of those used to resend an entire file.
+        bool alreadyShown = ReferenceEquals(s_shownBuffer, buffer)
+            && System.Threading.Volatile.Read(ref s_switchesInFlight) == 0;
+
+        // Raised before the view changes hands, so a cursor report already
+        // queued for the previous document cannot apply to this one.
+        if (!alreadyShown)
+        {
+            System.Threading.Interlocked.Increment(ref s_setBufPending);
+        }
+
         CursorSync.SetActiveView(view);
         ViewportSync.SetActiveView(view);
         FoldSync.SetActiveView(view);
 
-        // Refocusing the document nvim is already showing costs nothing. Focus
-        // bounces constantly - Solution Explorer, the find box, any tool window -
-        // and each of those used to resend an entire file.
-        if (ReferenceEquals(s_shownBuffer, buffer)
-            && System.Threading.Volatile.Read(ref s_switchesInFlight) == 0)
+        if (alreadyShown)
         {
             CursorSync.SyncCaretToNvim();
             return;
@@ -423,6 +444,7 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
         _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
         {
             bool switched = false;
+            bool setBufDone = false;
             try
             {
                 long handle = await mirror.EnsureCreatedAsync();
@@ -471,6 +493,8 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
                 // would give every document its own private jumplist, which is
                 // not how Vim behaves.
                 await session.RequestAsync("nvim_win_set_buf", 0, handle);
+                setBufDone = true;
+                System.Threading.Interlocked.Decrement(ref s_setBufPending);
 
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
 
@@ -508,6 +532,11 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
             }
             finally
             {
+                if (!setBufDone)
+                {
+                    System.Threading.Interlocked.Decrement(ref s_setBufPending);
+                }
+
                 // After the caret push: the held keys must act on the line the
                 // user is looking at, and the pipe keeps the order.
                 session.EndInputHold(hold, replay: switched);

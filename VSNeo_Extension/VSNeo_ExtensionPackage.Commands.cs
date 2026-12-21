@@ -211,6 +211,11 @@ public sealed partial class VSNeo_ExtensionPackage
         // requires one argument" - outside the editor's context it wants the
         // symbol spelled out. The active view's IOleCommandTarget is the
         // route F12 itself takes, so those commands go there first.
+        if (CenterAfter.Contains(command))
+        {
+            CenterWhenLanded();
+        }
+
         if (EditorRouted.TryGetValue(command, out var cmdId) && TryExecOnActiveView(cmdId))
         {
             return;
@@ -244,6 +249,69 @@ public sealed partial class VSNeo_ExtensionPackage
             ["Edit.GoToDefinition"] = VSConstants.VSStd97CmdID.GotoDefn,
             ["Edit.GoToDeclaration"] = VSConstants.VSStd97CmdID.GotoDecl,
         };
+
+    // Jumps whose landing line is centered, as gdzz / <C-o>zz would: Visual
+    // Studio scrolls only as far as needed, which left a <C-o> target on the
+    // window's edge, or (cross-file) off it.
+    private static readonly System.Collections.Generic.HashSet<string> CenterAfter =
+        new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Edit.GoToDefinition", "Edit.GoToDeclaration", "Edit.GoToImplementation",
+            "Edit.GoToTypeDefinition", "View.NavigateBackward", "View.NavigateForward",
+            "View.PreviousError", "View.NextError",
+        };
+
+    /// <summary>
+    /// Centers the caret once a jump has landed: when the focused view or its
+    /// caret differs from now and has held still for one tick. Polled, because
+    /// a navigation may complete asynchronously (Roslyn) or in another
+    /// document whose view attaches later. Gives up after two seconds - a jump
+    /// with nowhere to go (empty history) never moves. UI thread.
+    /// </summary>
+    private static void CenterWhenLanded()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var sync = Editor.CursorSynchronizer.Instance;
+        if (sync == null)
+        {
+            return;
+        }
+
+        var startView = sync.ActiveView;
+        int startPos = startView?.Caret.Position.BufferPosition.Position ?? -1;
+        var lastView = startView;
+        int lastPos = startPos;
+        int ticks = 0;
+        var timer = new System.Windows.Threading.DispatcherTimer(
+            System.Windows.Threading.DispatcherPriority.Background)
+        { Interval = TimeSpan.FromMilliseconds(50) };
+        timer.Tick += (s, e) =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var view = sync.ActiveView;
+            if (++ticks > 40 || view == null || view.IsClosed)
+            {
+                timer.Stop();
+                return;
+            }
+
+            var caret = view.Caret.Position.BufferPosition;
+            bool moved = view != startView || caret.Position != startPos;
+            bool settled = view == lastView && caret.Position == lastPos;
+            lastView = view;
+            lastPos = caret.Position;
+            if (!moved || !settled || Editor.SmoothScroller.IsAnimating(view))
+            {
+                return;
+            }
+
+            timer.Stop();
+            view.ViewScroller.EnsureSpanVisible(
+                new Microsoft.VisualStudio.Text.SnapshotSpan(caret, 0),
+                Microsoft.VisualStudio.Text.Editor.EnsureSpanVisibleOptions.AlwaysCenter);
+        };
+        timer.Start();
+    }
 
     private static bool TryExecOnActiveView(VSConstants.VSStd97CmdID id)
     {

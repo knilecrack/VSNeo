@@ -28,6 +28,13 @@ internal sealed partial class ViewportSynchronizer
 
     private void OnNvimScrolled(int topLine)
     {
+        // The previous document's topline: Visual Studio's switch has not
+        // reached nvim yet (see CursorSynchronizer.OnNvimCursorMoved).
+        if (TextViewCreationListener.SwitchingNvimBuffer)
+        {
+            return;
+        }
+
         // Same foreign-buffer guard as CursorSynchronizer: after an
         // nvim-initiated buffer switch (file mark, cross-file <C-o>, :b),
         // scroll reports describe the buffer nvim jumped to, not the
@@ -91,6 +98,13 @@ internal sealed partial class ViewportSynchronizer
 
         var view = _view;
         if (view == null || view.IsClosed)
+        {
+            return;
+        }
+
+        // Queued before the switch began (the report of the key that asked
+        // for it, <C-o>), applied after: the previous document's topline.
+        if (TextViewCreationListener.SwitchingNvimBuffer)
         {
             return;
         }

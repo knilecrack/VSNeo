@@ -50,6 +50,7 @@ internal sealed partial class CursorSynchronizer
     private IWpfTextView? _activeView;         // UI thread only; null again after Detach
     private NvimStateHub _subscribedTo = null!; // UI thread only; bound by SetActiveView
     private bool _applying;                    // UI thread only
+    private int _lastAppliedLine = -1;         // UI thread only; nvim's line as last applied
     private bool _mouseDown;                   // UI thread only; left button held on the view
 
     /// <summary>
@@ -265,8 +266,10 @@ internal sealed partial class CursorSynchronizer
     /// </summary>
     public void BeginBufferSwitch()
     {
-        // A position queued from the previous view must not apply to this one.
+        // A position queued from the previous view must not apply to this one,
+        // nor the previous document's line measure this one's first step.
         Volatile.Write(ref _pending, -1);
+        _lastAppliedLine = -1;
         Volatile.Write(ref _ignoreNvimCursorUntil,
             unchecked(Environment.TickCount + SwitchSettleMs));
     }
@@ -312,6 +315,7 @@ internal sealed partial class CursorSynchronizer
     private void Detach()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        _lastAppliedLine = -1;
 
         if (_activeView == null)
         {

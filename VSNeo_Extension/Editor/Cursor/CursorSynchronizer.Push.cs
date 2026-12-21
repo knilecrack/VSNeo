@@ -71,6 +71,14 @@ internal sealed partial class CursorSynchronizer
             return;
         }
 
+        // nvim still shows the document being left: this caret would land in
+        // that buffer. The switch pushes the caret itself once set_buf is
+        // done, and _lastPushed stays untouched so that push is not deduped.
+        if (TextViewCreationListener.SwitchingNvimBuffer)
+        {
+            return;
+        }
+
         var line = point.GetContainingLine();
         int byteColumn = ColumnMapper.CharToByte(
             line, point.Position - line.Start.Position);

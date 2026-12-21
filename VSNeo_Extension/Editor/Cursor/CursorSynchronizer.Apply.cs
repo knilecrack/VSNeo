@@ -33,6 +33,14 @@ internal sealed partial class CursorSynchronizer
         // the snap-back (TextViewCreationListener) restores the expected
         // buffer. The hub path and the expected path are both normalized
         // with GetFullPath.
+        // Visual Studio's own switch, not yet made in nvim: the report is the
+        // previous document's cursor, and the view is already the new one.
+        if (TextViewCreationListener.SwitchingNvimBuffer)
+        {
+            Volatile.Write(ref _pending, -1);
+            return;
+        }
+
         var expected = TextViewCreationListener.ExpectedNvimPath;
         if (expected != null)
         {
@@ -223,6 +231,16 @@ internal sealed partial class CursorSynchronizer
             return;
         }
 
+        // A report queued before a switch and applied after it: <C-o>'s own
+        // key push (the definition's line) reached the dispatcher, Visual
+        // Studio navigated back in the same UI-thread turn, and the apply then
+        // put the previous file's line onto the document returned to. The
+        // switch pushes this view's caret itself once nvim shows it.
+        if (TextViewCreationListener.SwitchingNvimBuffer)
+        {
+            return;
+        }
+
         // While the mouse is down the user owns the caret. An nvim redraw
         // landing mid-drag would snap the caret back and - in normal mode -
         // clear the selection being drawn, which is exactly what made
@@ -321,6 +339,12 @@ internal sealed partial class CursorSynchronizer
             // so Ctrl+V left the view in box mode with no way back out, and the
             // editor stayed that way for good. The selection has to be reconciled
             // on every update, whether or not the caret moved.
+            // The step is nvim's: in visual mode the caret sits at the
+            // selection's end (linewise V: the next line's start), not on
+            // nvim's previous cursor line.
+            int toLine = target.GetContainingLine().LineNumber;
+            int fromLine = _lastAppliedLine;
+            _lastAppliedLine = toLine;
             if (view.Caret.Position.BufferPosition != target)
             {
                 view.Caret.MoveTo(target);
@@ -329,7 +353,10 @@ internal sealed partial class CursorSynchronizer
                 // nvim's window, which always contains nvim's cursor, and
                 // an instant EnsureVisible mid-flight would yank the view
                 // to the caret and then back into the animation.
-                if (!SmoothScroller.IsAnimating(view))
+                // An edge step glides (and retargets a running glide), so
+                // it runs either way; EnsureVisible only at rest.
+                if ((fromLine < 0 || !KeepScrollPadding(view, fromLine, toLine))
+                    && !SmoothScroller.IsAnimating(view))
                 {
                     view.Caret.EnsureVisible();
                 }
@@ -486,5 +513,42 @@ internal sealed partial class CursorSynchronizer
         _samples = 0;
         _totalMs = 0;
         _maxMs = 0;
+    }
+
+    /// <summary>
+    /// The caret's half of a j/k step past the window edge, 'scrolloff'
+    /// padding included; true when a glide took it (no EnsureVisible then -
+    /// the glide's landing runs it).
+    ///
+    /// nvim's scroll report of the same push runs first, and when nvim
+    /// scrolled, ViewportSynchronizer.HandleFollowScroll has already taken
+    /// the step (or started the glide) - this then finds the padding on
+    /// screen, or retargets the running glide. It does the step itself
+    /// when nvim did not scroll: CodeLens makes the view hold fewer lines
+    /// than nvim's window, and EnsureVisible alone stopped the caret at the
+    /// bare edge with no padding. The row arithmetic is
+    /// SmoothScroller.EdgeStep's, shared with the follow-scroll. Single
+    /// steps only: a jump is nvim's to position. UI thread.
+    /// </summary>
+    private static bool KeepScrollPadding(IWpfTextView view, int fromLine, int toLine)
+    {
+        int step = toLine - fromLine;
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        if (state == null || step == 0 || step < -2 || step > 2)
+        {
+            return false;
+        }
+
+        // The opt-in half-screen jump is the follow-scroll's to make; a
+        // one-line glide here would keep every follow report swallowed.
+        if (state.EdgeJump && state.Scrolloff == 0)
+        {
+            return false;
+        }
+
+        // Instant or nothing: false lets EnsureVisible still bring a long
+        // line's caret column into view horizontally.
+        return SmoothScroller.For(view).EdgeStep(toLine, state.Scrolloff, step > 0)
+            == SmoothScroller.EdgeStepResult.Glide;
     }
 }

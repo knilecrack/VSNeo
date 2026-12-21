@@ -156,6 +156,7 @@ internal sealed partial class NvimStateHub
                 return;
             case "vsneo_scrolloff":
                 Scrolloff = args != null && args.Length > 0 ? Math.Max(0, ToInt(args[0])) : 0;
+                EdgeJump = args != null && args.Length > 1 && ToInt(args[1]) != 0;
                 return;
             case "vsneo_statusline":
                 HandleStatusLine(args);

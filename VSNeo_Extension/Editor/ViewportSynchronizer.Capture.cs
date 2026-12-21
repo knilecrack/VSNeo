@@ -109,9 +109,67 @@ internal sealed partial class ViewportSynchronizer
         _pendingPastEnd = IsPastNvimEnd(view, _pendingTop, _pendingHeight) ? 1 : 0;
         Volatile.Write(ref _captureStale, 0);
 
+        // The wheel's estimate said otherwise (taller lines: CodeLens): send
+        // this layout even when its topline is the one already sent, so
+        // nvim's cursor is clamped into, or rejoins, the real window.
+        int guessed = Interlocked.Exchange(ref _wheelCaretVisible, -1);
+        if (guessed >= 0 && guessed != _pendingCaretVisible)
+        {
+            _sentTop = -1;
+        }
+
         try
         { _debounce.Change(DebounceMs, Timeout.Infinite); }
         catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>
+    /// A wheel glide's destination, sent to nvim when the notch is taken
+    /// rather than when the glide lands (SmoothScroller.NoteWheelTarget).
+    /// The view is not there yet, so whether the caret will be on screen is
+    /// row arithmetic over the folds, not the layout; Capture corrects a
+    /// wrong guess at the landing. UI thread.
+    /// </summary>
+    internal void NoteWheelTarget(IWpfTextView view, int topLine)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (!ReferenceEquals(view, _view) || view.IsClosed)
+        {
+            return;
+        }
+
+        int height = HeightInRows(view);
+        var caretPos = view.Caret.Position.BufferPosition;
+        var caretLine = caretPos.GetContainingLine();
+        int caret = caretLine.LineNumber;
+        int rows = FoldsIn(view, Math.Min(topLine, caret), Math.Max(topLine, caret))
+            .RowsBetween(topLine, caret);
+        int visible = rows >= 0 && rows < height ? 1 : 0;
+
+        _pendingHeight = height;
+        _pendingWidth = EstimateWidth(view);
+        _pendingTop = topLine;
+        _pendingCaretLine = caret;
+        _pendingCaretCol = ColumnMapper.CharToByte(caretLine, caretPos.Position - caretLine.Start.Position);
+        _pendingCaretVisible = visible;
+        _pendingLineCount = view.TextSnapshot.LineCount;
+        _pendingPastEnd = IsPastNvimEnd(view, topLine, height) ? 1 : 0;
+        Volatile.Write(ref _wheelCaretVisible, visible);
+        Volatile.Write(ref _captureStale, 0);
+
+        try
+        { _debounce.Change(0, Timeout.Infinite); }
+        catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>The wheel glide landed: capture where, as after any other layout. UI thread.</summary>
+    internal void WheelLanded(IWpfTextView view)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (ReferenceEquals(view, _view))
+        {
+            Capture();
+        }
     }
 
     /// <summary>
@@ -179,6 +237,17 @@ internal sealed partial class ViewportSynchronizer
         // layout after the scroll captures again and flushes then.
         if (Volatile.Read(ref _captureStale) == 1)
         {
+            return;
+        }
+
+        // nvim's window still shows the document being left: this view's
+        // topline and caret would be applied to that buffer (and clamped).
+        // Retry once the switch has reached nvim.
+        if (TextViewCreationListener.SwitchingNvimBuffer)
+        {
+            try
+            { _debounce.Change(DebounceMs, Timeout.Infinite); }
+            catch (ObjectDisposedException) { }
             return;
         }
 

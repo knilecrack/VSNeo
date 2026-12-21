@@ -151,12 +151,19 @@ Neovide's cursor animation: the cursor smears from where it was to where it is.
 ## Smooth scrolling
 
 For scrolls nvim asks for (`<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `zz`, `zt`,
-`zb`, `<C-e>`, `<C-y>`, far jumps). Mouse-wheel scrolling stays Visual Studio's.
+`zb`, `<C-e>`, `<C-y>`, far jumps), and for `j`/`k` past the window edge,
+which glides with its own, shorter length: a held key retargets the glide
+on every repeat, and the view never trails far enough to hide the cursor
+line (at most `scrolloff` plus half a row).
+The mouse wheel glides on the same spring and length; Ctrl+wheel (zoom),
+Shift+wheel and a "one screen per notch" wheel setting stay Visual Studio's.
 
 | Option | Default | |
 |---|---|---|
-| `vim.g.vsneo_scroll_animation_length` | `0.3` | Seconds. `0` = instant. |
+| `vim.g.vsneo_scroll_animation_length` | `0.3` | Seconds, also for the mouse wheel. `0` = instant, and Visual Studio's own wheel. |
+| `vim.g.vsneo_scroll_edge_animation_length` | `0.1` | Seconds, for `j`/`k` past the window edge. `0` = instant one-line steps. Independent of the length above. Much past `0.15` and a held key outruns the view. |
 | `vim.g.vsneo_scroll_animation_far_lines` | `1` | Past one screen, only the last N lines animate, so `G` in a long file is not a slow ride. |
+| `vim.g.vsneo_edge_jump` | `false` | `true`: with `scrolloff` 0, `j`/`k` past the window edge jumps half a screen instead of scrolling one line. Read at startup and on `:source`. |
 
 ## Jump beacon
 
@@ -652,7 +659,7 @@ Rebind any of these in your rc.
 | `gc{motion}`, `gcc`, visual `gc` | Comment or uncomment with Visual Studio (`Edit.CommentSelection`) as a real operator: `gcap`, `gc3j`, `gcc`. Counts and `.` work. Only if your rc leaves `gc` unmapped. |
 | `={motion}`, `==`, visual `=` | Format with the language service (`Edit.FormatSelection`) instead of nvim's `'indentexpr'`, which is not Roslyn's formatter: `=i{`, `==`, `=G`. Only if your rc leaves `=` unmapped. |
 | visual-block `I` / `A` / `c` | Insert / append / change with a Visual Studio caret on every line of the block, typing shown on all of them live ([Multiple carets](#multiple-carets)). Charwise and linewise visual keep Vim's own keys. Only if your rc leaves the keys unmapped in visual mode; `vim.g.vsneo_block_carets = false` turns it off. |
-| `<C-o>` / `<C-i>` (and `<Tab>`) | Visual Studio's navigate backward / forward |
+| `<C-o>` / `<C-i>` (and `<Tab>`) | Visual Studio's navigate backward / forward. The landing line is centered, as are `gd`, `gD`, `gi`, `[d` and `]d` (and `:Vsc` of the same commands) |
 | `zf` | Create a fold (a real Visual Studio outlining region) |
 | `u` / `<C-r>` | Visual Studio's undo / redo (nvim's undo tree is not used). A change through insert mode undoes and redoes as one step, as in Vim: `c3wXYZ<Esc>` then `u` restores the three words. Ctrl+Z inside insert mode stays Visual Studio's own word-sized step. |
 | `<C-w>` family, `:split`, `:vsplit` | Visual Studio's tab groups and splits |

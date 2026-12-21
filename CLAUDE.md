@@ -164,7 +164,8 @@ every consumer.
                                             on empty lines, where VS's overwrite caret is a bar;
                                             Draw.cs places it, Blink.cs animates it, Settings.cs caches
                                             the parsed guicursor strings (CursorStyleDecision.cs, tested)
-      Editor/SmoothScroller.cs              Neovide scroll animation for nvim-driven scrolls
+      Editor/SmoothScroller.cs              Neovide scroll animation for nvim-driven scrolls and the wheel;
+                                            SmoothWheelProcessor.cs hands it the wheel notches
       Editor/JumpBeacon.cs                  beacon.nvim-style flash after big jumps and on focus
       Editor/ModeLineTint.cs                modes.nvim-style mode-colored cursor line
       Editor/RemoteLineEdit.cs              nvim line event -> VS span + text, the line-break rules (unit-tested)
@@ -592,8 +593,15 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   mid-repeat - and refuses one that would put the cursor off screen.
   Vertical `scrolloff` is user configuration, not a forced zero. The companion
   pushes its effective window-local value; follow-scroll recognition uses that
-  offset and VS's laid-out lines check the padding. Nonzero padding disables
-  half-screen edge amplification. External toplines retain nvim's native
+  offset and VS's laid-out lines check the padding. Half-screen edge
+  amplification is opt-in (`vim.g.vsneo_edge_jump`, scrolloff 0 only); by
+  default `j` at the edge scrolls one line, as in Vim. nvim's scroll report
+  arrives before the caret update of the same push, so `HandleFollowScroll`
+  takes the edge step, padding included, in one move; with smooth scrolling
+  on it glides (`SmoothScroller.GlideToShow`,
+  `vsneo_scroll_edge_animation_length`, 0.1 s), and a held key
+  retargets the running glide. The caret apply (`KeepScrollPadding`) covers
+  the steps nvim did not scroll for (CodeLens: the view holds fewer lines). External toplines retain nvim's native
   padding correction: temporarily zeroing and restoring the option does not
   work because restoring it immediately adjusts the window again.
   nvim does not service RPC between the keys of a sequence (`gg`, `dw`, `"a`),

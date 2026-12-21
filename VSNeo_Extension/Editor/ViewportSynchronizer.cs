@@ -43,6 +43,9 @@ internal sealed partial class ViewportSynchronizer
     private int _pendingCaretLine;
     private int _pendingCaretCol;
     private int _pendingCaretVisible;
+
+    // What NoteWheelTarget guessed for the caret (0/1), -1 for no guess.
+    private int _wheelCaretVisible = -1;
     private int _pendingLineCount;
     private int _pendingPastEnd;
 
@@ -115,7 +118,9 @@ internal sealed partial class ViewportSynchronizer
     /// echo ring - Visual Studio never sent those values - so without this
     /// window they apply as full scrolls and yank the view back, one line per
     /// queued report. Genuine nvim scrolls inside the window (zz right after
-    /// the jump) are dropped too; that is rare and self-corrects on the next
+    /// the jump) are dropped too; that is rare - armed only by the opt-in
+    /// half-screen jump (vsneo_edge_jump), never by one-line edge steps,
+    /// which fire on nearly every held j - and self-corrects on the next
     /// layout.
     /// </summary>
     private int _edgeJumpGuardUntil;
@@ -182,9 +187,13 @@ internal sealed partial class ViewportSynchronizer
         _debounce = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
+    /// <summary>The synchronizer, once a view was attached; for SmoothScroller's wheel glide. UI thread.</summary>
+    internal static ViewportSynchronizer? Instance { get; private set; }
+
     public void SetActiveView(IWpfTextView? view)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        Instance = this;
         if (_view == view)
         {
             return;

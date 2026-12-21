@@ -127,6 +127,33 @@ vim.keymap.set('n', 'ZZ', function() _G.vsneo.cmd('Window.CloseDocumentWindow') 
 vim.keymap.set('n', 'ZQ', function() _G.vsneo.cmd('Window.CloseDocumentWindow') end,
   { silent = true, desc = 'VSNeo: close document' })
 
+-- nvim 0.13: ZR and :restart stop this nvim with :qall and expect the UI to
+-- start the next one; :detach and :connect take the UI off it. Each ends the
+-- session Visual Studio is using, like :q. Tools > VSNeo: Restart Neovim is
+-- the restart there is.
+local function not_here(what)
+  vim.api.nvim_echo({ { 'VSNeo: ' .. what .. ' is not available: Visual Studio owns this Neovim session',
+    'WarningMsg' } }, true, {})
+end
+vim.api.nvim_create_user_command('VSNeoNotHere', function(opts) not_here(':' .. opts.fargs[1]) end,
+  { bang = true, bar = true, nargs = '+', desc = 'VSNeo: a command that would end the Neovim session' })
+for _, lhs in ipairs({ 'restart', 'detach', 'connect' }) do vs_abbrev(lhs, 'VSNeoNotHere ' .. lhs) end
+vim.keymap.set('n', 'ZR', function() not_here('ZR') end, { silent = true, desc = 'VSNeo: no restart from here' })
+
+-- The command-line window (q: q/ q? and <C-f> on the command line) is an nvim
+-- window on a buffer Visual Studio cannot show. <C-c> closes it and leaves
+-- the command line open, so q: is : with history on <Up>. Not a mapping on
+-- q:, which would hold a macro's closing q for 'timeoutlen'. From the command
+-- line the window opens beside a command line that is still live (0.13), and
+-- <C-c> cancels that instead: <C-f> is mapped to nothing there.
+vim.keymap.set('c', '<C-f>', '<Nop>', { desc = 'VSNeo: no command-line window' })
+vim.api.nvim_create_autocmd('CmdwinEnter', {
+  group = group,
+  callback = function()
+    vim.api.nvim_feedkeys(vim.keycode('<C-c>'), 'n', false)
+  end,
+})
+
 -- :w reaches the BufWriteCmd above, which clears 'modified' and writes NOTHING:
 -- Visual Studio owns the file, so saving has to go through it.
 -- :w foo has no Visual Studio equivalent (Save As is a dialog): it saves the

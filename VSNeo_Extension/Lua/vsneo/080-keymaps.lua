@@ -138,13 +138,13 @@ send_keymaps()
 -- [line, startByte, endByte] triples like search matches, 0-based. The marks
 -- are 1-based inclusive byte columns, so the end column gains the byte length
 -- of its character to keep multibyte tails inside the flash.
+--
+-- A put flashes the same way (nvim 0.13's TextPutPost): '[ and '] bracket
+-- the text p/P wrote. Its lines event is on the wire ahead of this
+-- notification, so the text is in Visual Studio before the flash is drawn.
 ------------------------------------------------------------------
 
-vim.api.nvim_create_autocmd('TextYankPost', {
-  group = group,
-  callback = function()
-    if vim.v.event.operator ~= 'y' then return end
-
+local function flash_changed_region()
     local s = vim.fn.getpos("'[")
     local e = vim.fn.getpos("']")
     if s[2] == 0 or e[2] == 0 then return end
@@ -175,8 +175,17 @@ vim.api.nvim_create_autocmd('TextYankPost', {
     if #segments > 0 then
       vim.rpcnotify(chan, 'vsneo_yank', segments)
     end
+end
+
+vim.api.nvim_create_autocmd('TextYankPost', {
+  group = group,
+  callback = function()
+    if vim.v.event.operator == 'y' then flash_changed_region() end
   end,
 })
+if vim.fn.exists('##TextPutPost') == 1 then
+  vim.api.nvim_create_autocmd('TextPutPost', { group = group, callback = flash_changed_region })
+end
 
 ------------------------------------------------------------------
 -- Macro recording indicator

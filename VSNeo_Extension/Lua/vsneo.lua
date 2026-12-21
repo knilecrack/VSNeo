@@ -1557,6 +1557,33 @@ vim.keymap.set('n', 'ZZ', function() _G.vsneo.cmd('Window.CloseDocumentWindow') 
 vim.keymap.set('n', 'ZQ', function() _G.vsneo.cmd('Window.CloseDocumentWindow') end,
   { silent = true, desc = 'VSNeo: close document' })
 
+-- nvim 0.13: ZR and :restart stop this nvim with :qall and expect the UI to
+-- start the next one; :detach and :connect take the UI off it. Each ends the
+-- session Visual Studio is using, like :q. Tools > VSNeo: Restart Neovim is
+-- the restart there is.
+local function not_here(what)
+  vim.api.nvim_echo({ { 'VSNeo: ' .. what .. ' is not available: Visual Studio owns this Neovim session',
+    'WarningMsg' } }, true, {})
+end
+vim.api.nvim_create_user_command('VSNeoNotHere', function(opts) not_here(':' .. opts.fargs[1]) end,
+  { bang = true, bar = true, nargs = '+', desc = 'VSNeo: a command that would end the Neovim session' })
+for _, lhs in ipairs({ 'restart', 'detach', 'connect' }) do vs_abbrev(lhs, 'VSNeoNotHere ' .. lhs) end
+vim.keymap.set('n', 'ZR', function() not_here('ZR') end, { silent = true, desc = 'VSNeo: no restart from here' })
+
+-- The command-line window (q: q/ q? and <C-f> on the command line) is an nvim
+-- window on a buffer Visual Studio cannot show. <C-c> closes it and leaves
+-- the command line open, so q: is : with history on <Up>. Not a mapping on
+-- q:, which would hold a macro's closing q for 'timeoutlen'. From the command
+-- line the window opens beside a command line that is still live (0.13), and
+-- <C-c> cancels that instead: <C-f> is mapped to nothing there.
+vim.keymap.set('c', '<C-f>', '<Nop>', { desc = 'VSNeo: no command-line window' })
+vim.api.nvim_create_autocmd('CmdwinEnter', {
+  group = group,
+  callback = function()
+    vim.api.nvim_feedkeys(vim.keycode('<C-c>'), 'n', false)
+  end,
+})
+
 -- :w reaches the BufWriteCmd above, which clears 'modified' and writes NOTHING:
 -- Visual Studio owns the file, so saving has to go through it.
 -- :w foo has no Visual Studio equivalent (Save As is a dialog): it saves the
@@ -4540,13 +4567,13 @@ send_keymaps()
 -- [line, startByte, endByte] triples like search matches, 0-based. The marks
 -- are 1-based inclusive byte columns, so the end column gains the byte length
 -- of its character to keep multibyte tails inside the flash.
+--
+-- A put flashes the same way (nvim 0.13's TextPutPost): '[ and '] bracket
+-- the text p/P wrote. Its lines event is on the wire ahead of this
+-- notification, so the text is in Visual Studio before the flash is drawn.
 ------------------------------------------------------------------
 
-vim.api.nvim_create_autocmd('TextYankPost', {
-  group = group,
-  callback = function()
-    if vim.v.event.operator ~= 'y' then return end
-
+local function flash_changed_region()
     local s = vim.fn.getpos("'[")
     local e = vim.fn.getpos("']")
     if s[2] == 0 or e[2] == 0 then return end
@@ -4577,8 +4604,17 @@ vim.api.nvim_create_autocmd('TextYankPost', {
     if #segments > 0 then
       vim.rpcnotify(chan, 'vsneo_yank', segments)
     end
+end
+
+vim.api.nvim_create_autocmd('TextYankPost', {
+  group = group,
+  callback = function()
+    if vim.v.event.operator == 'y' then flash_changed_region() end
   end,
 })
+if vim.fn.exists('##TextPutPost') == 1 then
+  vim.api.nvim_create_autocmd('TextPutPost', { group = group, callback = flash_changed_region })
+end
 
 ------------------------------------------------------------------
 -- Macro recording indicator

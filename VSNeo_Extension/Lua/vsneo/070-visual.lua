@@ -89,6 +89,9 @@ local function reassert_forced()
   no_window_chrome()
   vim.o.swapfile = false
   vim.o.inccommand = ''
+  -- The key that opens the command-line window from the command line: a
+  -- window Visual Studio cannot show (see 030-windows.lua).
+  vim.o.cedit = ''
   vim.o.backup = false
   vim.o.writebackup = false
   vim.opt.shortmess:append('A')

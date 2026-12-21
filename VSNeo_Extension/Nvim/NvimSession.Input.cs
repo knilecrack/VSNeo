@@ -9,6 +9,7 @@ internal sealed partial class NvimSession
     /// <summary>Forward keys. Fire and forget by design: the decision was already made locally.</summary>
     public void Input(string keys)
     {
+        Interlocked.Increment(ref _inputCount);
         var client = _client;
         if (client == null || !IsReady)
         {
@@ -30,6 +31,11 @@ internal sealed partial class NvimSession
         Infrastructure.Perf.KeySent();
         client.NotifyInput(keys);
     }
+
+    private int _inputCount;
+
+    /// <summary>Keys handed to <see cref="Input"/> so far, held ones included: "has the user typed since?". Any thread.</summary>
+    public int InputCount => Volatile.Read(ref _inputCount);
 
     /// <summary>Ends the hold early and sends what it held, in order.</summary>
     private void FlushHold(NvimRpcClient client)

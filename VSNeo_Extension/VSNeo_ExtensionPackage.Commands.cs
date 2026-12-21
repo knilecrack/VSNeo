@@ -265,8 +265,10 @@ public sealed partial class VSNeo_ExtensionPackage
     /// Centers the caret once a jump has landed: when the focused view or its
     /// caret differs from now and has held still for one tick. Polled, because
     /// a navigation may complete asynchronously (Roslyn) or in another
-    /// document whose view attaches later. Gives up after two seconds - a jump
-    /// with nowhere to go (empty history) never moves. UI thread.
+    /// document whose view attaches later. Gives up after two seconds, or at
+    /// the next key sent to nvim: a jump with nowhere to go (empty history,
+    /// gd on a keyword) never moves, and the j typed after it is not the
+    /// landing - it recentered the view. UI thread.
     /// </summary>
     private static void CenterWhenLanded()
     {
@@ -282,6 +284,8 @@ public sealed partial class VSNeo_ExtensionPackage
         var lastView = startView;
         int lastPos = startPos;
         int ticks = 0;
+        var session = Session;
+        int startKeys = session?.InputCount ?? 0;
         var timer = new System.Windows.Threading.DispatcherTimer(
             System.Windows.Threading.DispatcherPriority.Background)
         { Interval = TimeSpan.FromMilliseconds(50) };
@@ -289,7 +293,8 @@ public sealed partial class VSNeo_ExtensionPackage
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             var view = sync.ActiveView;
-            if (++ticks > 40 || view == null || view.IsClosed)
+            if (++ticks > 40 || view == null || view.IsClosed
+                || (session?.InputCount ?? 0) != startKeys)
             {
                 timer.Stop();
                 return;

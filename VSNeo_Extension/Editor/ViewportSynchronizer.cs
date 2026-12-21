@@ -43,6 +43,9 @@ internal sealed partial class ViewportSynchronizer
     private int _pendingCaretLine;
     private int _pendingCaretCol;
     private int _pendingCaretVisible;
+
+    // What NoteWheelTarget guessed for the caret (0/1), -1 for no guess.
+    private int _wheelCaretVisible = -1;
     private int _pendingLineCount;
     private int _pendingPastEnd;
 
@@ -184,9 +187,13 @@ internal sealed partial class ViewportSynchronizer
         _debounce = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
+    /// <summary>The synchronizer, once a view was attached; for SmoothScroller's wheel glide. UI thread.</summary>
+    internal static ViewportSynchronizer? Instance { get; private set; }
+
     public void SetActiveView(IWpfTextView? view)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        Instance = this;
         if (_view == view)
         {
             return;

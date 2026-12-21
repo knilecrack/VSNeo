@@ -54,17 +54,28 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
     // (and the replayed keys) on the document the user just left.
     private static int s_switchesInFlight;
 
-    // Switches whose nvim_win_set_buf has not returned: nvim's window still
-    // shows the previous document. A caret or viewport pushed then lands in
-    // that buffer (out of range when the new caret is past its end, else
-    // clamped), and the cursor and topline nvim reports back were applied to
-    // the new view - gd into another file landing at its top, <C-o> leaving
-    // the target off screen. Pushes wait and reports drop until it is 0.
+    // The newest switch whose nvim_win_set_buf has not returned (its token,
+    // 0 for none): nvim's window still shows the previous document. A caret
+    // or viewport pushed then lands in that buffer (out of range when the new
+    // caret is past its end, else clamped), and the cursor and topline nvim
+    // reports back were applied to the new view - gd into another file
+    // landing at its top, <C-o> leaving the target off screen. Pushes wait
+    // and reports drop until it is 0.
+    // Only the newest: a count stayed up while a superseded switch was still
+    // creating its buffer (open a large file, Ctrl+Tab back), after nvim
+    // already showed the focused document - its caret push was skipped and
+    // every report for it dropped.
     private static int s_setBufPending;
+
+    private static int s_setBufToken;
 
     /// <summary>True while nvim's window still shows the document being left. Any thread.</summary>
     internal static bool SwitchingNvimBuffer =>
-        System.Threading.Volatile.Read(ref s_setBufPending) > 0;
+        System.Threading.Volatile.Read(ref s_setBufPending) != 0;
+
+    /// <summary>Clears the pending switch if <paramref name="token"/> is still the newest. Any thread.</summary>
+    private static void EndSetBufPending(int token) =>
+        System.Threading.Interlocked.CompareExchange(ref s_setBufPending, 0, token);
 
     /// <summary>The buffer nvim's window shows, for the mirror's insert-session undo grouping. UI thread only.</summary>
     internal static Microsoft.VisualStudio.Text.ITextBuffer? ShownBuffer => s_shownBuffer;
@@ -413,19 +424,38 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
 
         // Raised before the view changes hands, so a cursor report already
         // queued for the previous document cannot apply to this one.
+        int pending = 0;
         if (!alreadyShown)
         {
-            System.Threading.Interlocked.Increment(ref s_setBufPending);
+            pending = ++s_setBufToken;
+            System.Threading.Volatile.Write(ref s_setBufPending, pending);
         }
 
-        CursorSync.SetActiveView(view);
-        ViewportSync.SetActiveView(view);
-        FoldSync.SetActiveView(view);
-
-        if (alreadyShown)
+        int hold;
+        try
         {
-            CursorSync.SyncCaretToNvim();
-            return;
+            CursorSync.SetActiveView(view);
+            ViewportSync.SetActiveView(view);
+            FoldSync.SetActiveView(view);
+
+            if (alreadyShown)
+            {
+                CursorSync.SyncCaretToNvim();
+                return;
+            }
+
+            // Until nvim's window shows this document, a key sent to nvim
+            // lands in the previous one. Hold keys from here, replay them
+            // after the caret push below, and drop them if the switch fails.
+            hold = session.BeginInputHold();
+        }
+        catch
+        {
+            // SetActiveView reads the layout and can throw (view lines on an
+            // older snapshot). Left pending, every caret and scroll report
+            // was dropped until Visual Studio restarted.
+            EndSetBufPending(pending);
+            throw;
         }
 
         // Each document has its own nvim buffer, so switching documents is now
@@ -434,17 +464,12 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
         // Same MEF-listener constraint as above: no package JoinableTaskFactory
         // is reachable from here.
 #pragma warning disable VSSDK007
-        // Until nvim's window shows this document, a key sent to nvim lands in
-        // the previous one. Hold keys from here, replay them after the caret
-        // push below, and drop them if the switch fails.
-        int hold = session.BeginInputHold();
         int seq = System.Threading.Interlocked.Increment(ref s_switchSeq);
         System.Threading.Interlocked.Increment(ref s_switchesInFlight);
 
         _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
         {
             bool switched = false;
-            bool setBufDone = false;
             try
             {
                 long handle = await mirror.EnsureCreatedAsync();
@@ -493,8 +518,7 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
                 // would give every document its own private jumplist, which is
                 // not how Vim behaves.
                 await session.RequestAsync("nvim_win_set_buf", 0, handle);
-                setBufDone = true;
-                System.Threading.Interlocked.Decrement(ref s_setBufPending);
+                EndSetBufPending(pending);
 
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
 
@@ -532,10 +556,7 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
             }
             finally
             {
-                if (!setBufDone)
-                {
-                    System.Threading.Interlocked.Decrement(ref s_setBufPending);
-                }
+                EndSetBufPending(pending);
 
                 // After the caret push: the held keys must act on the line the
                 // user is looking at, and the pipe keeps the order.

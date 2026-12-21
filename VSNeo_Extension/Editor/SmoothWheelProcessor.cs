@@ -30,6 +30,7 @@ internal sealed class SmoothWheelProcessor : MouseProcessorBase
 
     public override void PreprocessMouseWheel(MouseWheelEventArgs e)
     {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
         using var perf = Infrastructure.Perf.Time("SmoothWheelProcessor.PreprocessMouseWheel");
         int lines = SystemParameters.WheelScrollLines;   // -1: a page per notch, left to VS
         if (e.Handled || lines <= 0 || Keyboard.Modifiers != ModifierKeys.None)

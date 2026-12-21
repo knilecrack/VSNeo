@@ -116,6 +116,11 @@ internal sealed partial class ViewportSynchronizer
             Infrastructure.Log.Key("scroll: nvim top " + nvimTop + " follows cursor " + cursor
                 + ", padding satisfied - view stays at " + currentTop);
             SendToplineIfNew(view, currentTop, nvimTop);
+
+            // The view did not move, so the capture still holds its cut-off
+            // first line: flushed, nvim's window went back to it and
+            // 'scrolloff' put the cursor back up - every j at the edge.
+            MarkLayoutSent(view);
             return true;
         }
 

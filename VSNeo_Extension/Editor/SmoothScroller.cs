@@ -68,6 +68,11 @@ internal sealed class SmoothScroller
     /// </summary>
     public bool ScrollTo(int editLine)
     {
+        if (_wheel)
+        {
+            Cancel();   // nvim scrolled (a key): its topline is exact, the wheel's rest is dropped
+        }
+
         _ensureVisual = -1;   // nvim's scroll: its topline is exact
         _restRows = 0;        // re-measured at the next rest (resize, zoom, CodeLens)
         var state = VSNeo_ExtensionPackage.Session?.State;
@@ -137,60 +142,110 @@ internal sealed class SmoothScroller
         return true;
     }
 
-    private double _wheelRows;   // a precision touchpad's leftover fraction of a row
+    private bool _wheel;         // the running glide is the wheel's, in pixels
+    private double _wheelLeft;   // pixels still to scroll, positive is down
+    private int _wheelNoted = -1; // the topline nvim was last told this glide ends on
 
     /// <summary>
-    /// A mouse-wheel scroll of <paramref name="rows"/> visual lines (positive
-    /// is down), glided like Neovide's: each notch moves the spring's target,
-    /// so a flick gathers speed and settles instead of stepping. Measured
-    /// from the running glide's target, so notches add up. False when
-    /// animation is off; Visual Studio then scrolls as it always did.
+    /// A mouse-wheel scroll of <paramref name="rows"/> rows (positive is
+    /// down), glided like Neovide's: each notch adds to the distance the
+    /// spring still has to cover, so a flick gathers speed and settles
+    /// instead of stepping. False when animation is off; Visual Studio then
+    /// scrolls as it always did.
+    ///
+    /// In pixels, as Visual Studio's own wheel, not in visual lines like
+    /// nvim's scrolls: a word-wrapped line or one with CodeLens above it is
+    /// taller than a row, and counted as one it made a notch travel a
+    /// variable distance and snap the extra height at the top edge.
     /// </summary>
     public bool Wheel(double rows)
     {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
         int ms = VSNeo_ExtensionPackage.Session?.State?.ScrollAnimationMs ?? 0;
         if (ms <= 0 || !SystemParameters.ClientAreaAnimation
             || Infrastructure.RenderTier.ReduceEffects(_view.VisualElement)
-            || _view.IsClosed || _view.InLayout
-            || !TryGetCurrentPosition(out double current))
+            || _view.IsClosed || _view.InLayout)
         {
             return false;
         }
 
-        if (!_animating)
+        // The hand on the wheel wins over a glide nvim asked for, and a
+        // turn of the wheel drops what was left the other way.
+        if (!_wheel || Math.Sign(rows) != Math.Sign(_wheelLeft))
         {
-            _position = current;
-            _velocity = 0;
-            _lastShown = current;
-            _target = (int)Math.Round(current);
+            Cancel();
+            _wheel = true;
         }
 
-        // Touchpads send fractions of a notch; keep them until they make a
-        // row, and drop them when the direction turns.
-        if (Math.Sign(rows) != Math.Sign(_wheelRows))
-        {
-            _wheelRows = 0;
-        }
-
-        _wheelRows += rows;
-        int step = (int)_wheelRows;
-        _wheelRows -= step;
-
-        int maxVisual = Math.Max(0, _view.VisualSnapshot.LineCount - 1);
-        int target = Math.Max(0, Math.Min(maxVisual, _target + step));
-        _ensureVisual = -1;
-        _restRows = 0;
-        _target = target;
-        if (!_animating && Math.Abs(target - current) < 0.01)
-        {
-            return true;
-        }
-
+        _wheelLeft += rows * _view.LineHeight;
         _length = ms / 1000.0;
         _elapsed = 0;
         _animating = true;
         StartFrames();
+        NoteWheelTarget();
         return true;
+    }
+
+    /// <summary>
+    /// Tells nvim where the wheel glide will land, now. The layout capture
+    /// is off while a glide runs, so nvim heard of the scroll only when it
+    /// landed, and a key pressed meanwhile (&lt;C-d&gt;, zz, M) acted on the
+    /// window from before it - the view flew back. An estimate in rows; the
+    /// landing's capture corrects it. Not with word wrap, where rows are
+    /// not lines.
+    /// </summary>
+    private void NoteWheelTarget()
+    {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+        if (_view.Options.GetOptionValue(DefaultTextViewOptions.WordWrapStyleId) != WordWrapStyles.None
+            || !TryGetCurrentPosition(out double current))
+        {
+            return;
+        }
+
+        var point = EditPointOfVisualLine(
+            (int)Math.Round(current + _wheelLeft / Math.Max(1, _view.LineHeight)));
+        if (point == null)
+        {
+            return;
+        }
+
+        int top = point.Value.GetContainingLine().LineNumber;
+        if (top != _wheelNoted)
+        {
+            _wheelNoted = top;
+            ViewportSynchronizer.Instance?.NoteWheelTarget(_view, top);
+        }
+    }
+
+    private void WheelFrame(double dt)
+    {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+        // The same critically damped spring, on the distance left.
+        double omega = 4.0 / _length;
+        double x = _wheelLeft;
+        double b = _velocity + omega * x;
+        double decay = Math.Exp(-omega * dt);
+        double next = (x + b * dt) * decay;
+        _velocity = (b - omega * (x + b * dt)) * decay;
+        _elapsed += dt;
+
+        double rowHeight = Math.Max(1, _view.LineHeight);
+        bool done = (Math.Abs(next) < 0.1 * rowHeight && Math.Abs(_velocity) < 2 * rowHeight)
+            || _elapsed >= 2 * _length;
+        if (done)
+        {
+            // _animating drops first, so ViewportSynchronizer captures the
+            // landing; asked for outright, since a last step of nothing
+            // lays nothing out.
+            Cancel();
+            _view.ViewScroller.ScrollViewportVerticallyByPixels(-x);
+            ViewportSynchronizer.Instance?.WheelLanded(_view);
+            return;
+        }
+
+        _wheelLeft = next;
+        _view.ViewScroller.ScrollViewportVerticallyByPixels(next - x);
     }
 
     private int _restRows;       // full rows on screen, measured while at rest
@@ -229,6 +284,11 @@ internal sealed class SmoothScroller
     /// </summary>
     public EdgeStepResult EdgeStep(int cursorLine, int padding, bool below)
     {
+        if (_wheel)
+        {
+            Cancel();
+        }
+
         var lines = _view.TextViewLines;
         if (_view.IsClosed || _view.InLayout || lines == null || lines.Count == 0
             || lines.FormattedSpan.Snapshot != _view.TextSnapshot
@@ -347,6 +407,9 @@ internal sealed class SmoothScroller
         _velocity = 0;
         _ensureVisual = -1;
         _lastShown = double.NaN;
+        _wheel = false;
+        _wheelLeft = 0;
+        _wheelNoted = -1;
         StopFrames();
     }
 
@@ -375,6 +438,7 @@ internal sealed class SmoothScroller
 
     private void OnFrame(object sender, EventArgs e)
     {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
         using var perf = Infrastructure.Perf.Time("SmoothScroller.OnFrame");
         try
         {
@@ -385,8 +449,14 @@ internal sealed class SmoothScroller
             // A throwing frame would throw sixty times a second; land the
             // scroll where nvim wanted it and stop.
             Infrastructure.Log.Write("smooth scroll frame failed", ex);
+            bool wheel = _wheel;
             int target = _target;
             Cancel();
+            if (wheel)
+            {
+                return;   // no line to land on: the view stays where the wheel got it
+            }
+
             try
             { Finish(target); }
             catch { /* the view is going away */ }
@@ -395,6 +465,7 @@ internal sealed class SmoothScroller
 
     private void Frame(RenderingEventArgs? args)
     {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
         if (!_animating || _view.IsClosed)
         { Cancel(); return; }
 
@@ -427,6 +498,12 @@ internal sealed class SmoothScroller
         if (dt > 1.0 / 30)
         {
             dt = 1.0 / 30;
+        }
+
+        if (_wheel)
+        {
+            WheelFrame(dt);
+            return;
         }
 
         // Someone else scrolled (the scrollbar, a VS navigation): give way.
@@ -491,7 +568,13 @@ internal sealed class SmoothScroller
             // The edge path skipped EnsureVisible while it glided: a caret
             // column past the right edge, or a bigger motion (}) made
             // mid-glide, is brought into view now that it has landed.
-            _view.Caret.EnsureVisible();
+            // Not in visual mode: the caret is parked at the selection's
+            // end there (linewise V: the line after it), not on nvim's
+            // cursor, and the view jumped to the far end of a tall selection.
+            if (VSNeo_ExtensionPackage.Session?.State?.Mode != Nvim.VimMode.Visual)
+            {
+                _view.Caret.EnsureVisible();
+            }
         }
     }
 

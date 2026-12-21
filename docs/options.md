@@ -30,8 +30,9 @@ a Neovide config ports by renaming.
 ## Startup, restart and diagnostics
 
 **Tools > Options > VSNeo > General > Neovim path** is the full path to
-`nvim.exe`. Empty (the default) uses `VSNEO_NVIM_PATH`, then `nvim.exe` on
-`PATH`. A changed path takes effect the next time Neovim starts.
+`nvim.exe`, or to the folder it is in (Neovim's install folder works too: its
+`bin\nvim.exe` is used). Empty (the default) uses `VSNEO_NVIM_PATH`, then
+`nvim.exe` on `PATH`. A changed path takes effect the next time Neovim starts.
 
 The Neovim path and the config directory are each resolved the same way, and
 only the first one found is used - they are never combined:

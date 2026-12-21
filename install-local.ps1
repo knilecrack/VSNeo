@@ -59,7 +59,10 @@ $vsixId = ([xml](Get-Content (Join-Path $PSScriptRoot 'VSNeo_Extension\source.ex
 # The VSNeo version an instance has installed, or nothing.
 function Get-InstalledVersion($instanceId) {
   Get-ChildItem "$env:LOCALAPPDATA\Microsoft\VisualStudio\*_$instanceId\Extensions\*\extension.vsixmanifest" -ErrorAction SilentlyContinue |
-    ForEach-Object { ([xml](Get-Content $_.FullName -Raw)).PackageManifest.Metadata.Identity } |
+    ForEach-Object {
+      # Another extension's manifest, malformed or locked, is not ours to fail on.
+      try { ([xml](Get-Content $_.FullName -Raw)).PackageManifest.Metadata.Identity } catch { }
+    } |
     Where-Object { $_.Id -eq $vsixId } |
     ForEach-Object { [version]$_.Version } |
     Sort-Object -Descending | Select-Object -First 1
@@ -71,7 +74,9 @@ if (-not $NoBuild) {
   # Start counting from the highest one installed.
   $statePath = Join-Path $PSScriptRoot 'VSNeo_Extension\obj\vsix-version.txt'
   $versions = @($instances | ForEach-Object { Get-InstalledVersion $_.instanceId })
-  if (Test-Path $statePath) { $versions += [version](Get-Content $statePath -Raw).Trim() }
+  # Empty after an interrupted write: BumpVersion.ps1 ignores it too.
+  $stateText = if (Test-Path $statePath) { Get-Content $statePath -Raw }
+  if ($stateText -and $stateText.Trim()) { $versions += [version]$stateText.Trim() }
   if ($versions) {
     New-Item -ItemType Directory -Force (Split-Path $statePath) | Out-Null
     Set-Content $statePath ($versions | Sort-Object -Descending | Select-Object -First 1).ToString() -NoNewline
@@ -106,8 +111,15 @@ foreach ($vs in $instances) {
     throw "VSIXInstaller failed with exit code $($p.ExitCode); see the dd_VSIXInstaller_*.log files in $env:TEMP."
   }
   $installed = Get-InstalledVersion $vs.instanceId
-  if ($p.ExitCode -eq 1001 -and $installed -ne $built) {
-    throw "Not installed: $($vs.displayName) keeps VSNeo $installed, which $built does not replace. Run again without -NoBuild."
+  if ($p.ExitCode -eq 1001) {
+    if (-not $installed) {
+      # Installed somewhere this script does not look (all users): 1001 may
+      # mean this very version, as it always could.
+      Write-Warning "VSIXInstaller reports VSNeo $built or a higher version already installed in $($vs.displayName); could not read which. Check Extensions > Manage Extensions."
+    }
+    elseif ($installed -ne $built) {
+      throw "Not installed: $($vs.displayName) keeps VSNeo $installed, which $built does not replace. Run again without -NoBuild."
+    }
   }
 
   Start-Process (Join-Path $ide 'devenv.exe') -ArgumentList '/updateconfiguration' -Wait

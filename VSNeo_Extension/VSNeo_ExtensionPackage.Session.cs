@@ -12,18 +12,26 @@ public sealed partial class VSNeo_ExtensionPackage
 {
     /// <summary>
     /// Options &gt; Neovim path, then VSNEO_NVIM_PATH, then nvim.exe on PATH.
+    /// As written, a folder included: no disk access, so safe on the UI thread.
     /// </summary>
-    internal static string ResolveNvimPath()
+    internal static string ConfiguredNvimPath()
     {
         string configured = VSNeoSettings.NeovimPath;
         if (!string.IsNullOrWhiteSpace(configured))
         {
-            return NvimLaunch.ResolveExecutable(configured);
+            return configured;
         }
 
         string? environment = Environment.GetEnvironmentVariable("VSNEO_NVIM_PATH");
-        return string.IsNullOrWhiteSpace(environment) ? "nvim.exe" : NvimLaunch.ResolveExecutable(environment!);
+        return string.IsNullOrWhiteSpace(environment) ? "nvim.exe" : environment!;
     }
+
+    /// <summary>
+    /// The nvim.exe <see cref="ConfiguredNvimPath"/> means. Probes the disk
+    /// (a folder is looked into), and an unreachable network path blocks for
+    /// its timeout: never on the UI thread.
+    /// </summary>
+    internal static string ResolveNvimPath() => NvimLaunch.ResolveExecutable(ConfiguredNvimPath());
 
     /// <summary>
     /// Options &gt; Config directory, then VSNEO_CONFIG; empty means the
@@ -90,7 +98,7 @@ public sealed partial class VSNeo_ExtensionPackage
         _session = session;
         Session = session;
 
-        string path = ResolveNvimPath();
+        string path = await Task.Run(ResolveNvimPath);
         Log.Write("restarting nvim: " + path);
         await SetStatusAsync("VSNeo: starting Neovim...");
         string config = ResolveConfigDirectory();

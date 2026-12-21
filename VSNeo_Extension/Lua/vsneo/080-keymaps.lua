@@ -149,7 +149,14 @@ local function flash_changed_region()
     local e = vim.fn.getpos("']")
     if s[2] == 0 or e[2] == 0 then return end
 
+    -- An empty register puts nothing, and the marks still span a character.
+    if table.concat(vim.v.event.regcontents or {}, '') == '' then return end
+
     local linewise = vim.v.event.regtype:sub(1, 1) == 'V'
+    -- Blockwise: "\22" and the block's width in screen columns. The marks
+    -- are its corners, so the charwise rule flashed whole middle lines.
+    local block_width = tonumber(vim.v.event.regtype:match('^\22(%d+)'))
+    local block_left = block_width and vim.fn.virtcol("'[", 1)[1]
     local lines = vim.api.nvim_buf_get_lines(0, s[2] - 1, e[2], false)
     if #lines == 0 then return end
 
@@ -158,8 +165,19 @@ local function flash_changed_region()
       local first, last
       if linewise then
         first, last = 0, #text
+      elseif block_width then
+        -- The same screen columns on every line; a line that ends left of
+        -- the block has nothing in it.
+        local lnum = s[2] + i - 1
+        local line_end = vim.fn.virtcol({ lnum, '$' }) - 1
+        first, last = 0, 0
+        if block_left <= line_end then
+          first = vim.fn.virtcol2col(0, lnum, block_left) - 1
+          local right = vim.fn.virtcol2col(0, lnum, math.min(block_left + block_width - 1, line_end))
+          last = right - 1 + #vim.fn.strcharpart(text:sub(right), 0, 1)
+        end
       else
-        -- Charwise (and approximately blockwise): clamp the marks to this line.
+        -- Charwise: clamp the marks to this line.
         first = (i == 1) and (s[3] - 1) or 0
         last = #text
         if i == #lines then

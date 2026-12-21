@@ -137,7 +137,12 @@ local function not_here(what)
 end
 vim.api.nvim_create_user_command('VSNeoNotHere', function(opts) not_here(':' .. opts.fargs[1]) end,
   { bang = true, bar = true, nargs = '+', desc = 'VSNeo: a command that would end the Neovim session' })
-for _, lhs in ipairs({ 'restart', 'detach', 'connect' }) do vs_abbrev(lhs, 'VSNeoNotHere ' .. lhs) end
+-- Every spelling nvim accepts, from the shortest: :rest on a saved buffer
+-- ended the session while :restart was refused. One shorter is another
+-- command (:res is :resize, :de :delete, :con :continue).
+for name, shortest in pairs({ restart = 4, detach = 3, connect = 4 }) do
+  for n = shortest, #name do vs_abbrev(name:sub(1, n), 'VSNeoNotHere ' .. name) end
+end
 vim.keymap.set('n', 'ZR', function() not_here('ZR') end, { silent = true, desc = 'VSNeo: no restart from here' })
 
 -- The command-line window (q: q/ q? and <C-f> on the command line) is an nvim
@@ -145,7 +150,8 @@ vim.keymap.set('n', 'ZR', function() not_here('ZR') end, { silent = true, desc =
 -- the command line open, so q: is : with history on <Up>. Not a mapping on
 -- q:, which would hold a macro's closing q for 'timeoutlen'. From the command
 -- line the window opens beside a command line that is still live (0.13), and
--- <C-c> cancels that instead: <C-f> is mapped to nothing there.
+-- <C-c> cancels that instead: <C-f> is mapped to nothing there, and 'cedit'
+-- is forced empty (070-visual.lua) so no other key opens it either.
 vim.keymap.set('c', '<C-f>', '<Nop>', { desc = 'VSNeo: no command-line window' })
 vim.api.nvim_create_autocmd('CmdwinEnter', {
   group = group,

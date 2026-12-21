@@ -1567,7 +1567,12 @@ local function not_here(what)
 end
 vim.api.nvim_create_user_command('VSNeoNotHere', function(opts) not_here(':' .. opts.fargs[1]) end,
   { bang = true, bar = true, nargs = '+', desc = 'VSNeo: a command that would end the Neovim session' })
-for _, lhs in ipairs({ 'restart', 'detach', 'connect' }) do vs_abbrev(lhs, 'VSNeoNotHere ' .. lhs) end
+-- Every spelling nvim accepts, from the shortest: :rest on a saved buffer
+-- ended the session while :restart was refused. One shorter is another
+-- command (:res is :resize, :de :delete, :con :continue).
+for name, shortest in pairs({ restart = 4, detach = 3, connect = 4 }) do
+  for n = shortest, #name do vs_abbrev(name:sub(1, n), 'VSNeoNotHere ' .. name) end
+end
 vim.keymap.set('n', 'ZR', function() not_here('ZR') end, { silent = true, desc = 'VSNeo: no restart from here' })
 
 -- The command-line window (q: q/ q? and <C-f> on the command line) is an nvim
@@ -1575,7 +1580,8 @@ vim.keymap.set('n', 'ZR', function() not_here('ZR') end, { silent = true, desc =
 -- the command line open, so q: is : with history on <Up>. Not a mapping on
 -- q:, which would hold a macro's closing q for 'timeoutlen'. From the command
 -- line the window opens beside a command line that is still live (0.13), and
--- <C-c> cancels that instead: <C-f> is mapped to nothing there.
+-- <C-c> cancels that instead: <C-f> is mapped to nothing there, and 'cedit'
+-- is forced empty (070-visual.lua) so no other key opens it either.
 vim.keymap.set('c', '<C-f>', '<Nop>', { desc = 'VSNeo: no command-line window' })
 vim.api.nvim_create_autocmd('CmdwinEnter', {
   group = group,
@@ -3474,6 +3480,9 @@ local function reassert_forced()
   no_window_chrome()
   vim.o.swapfile = false
   vim.o.inccommand = ''
+  -- The key that opens the command-line window from the command line: a
+  -- window Visual Studio cannot show (see 030-windows.lua).
+  vim.o.cedit = ''
   vim.o.backup = false
   vim.o.writebackup = false
   vim.opt.shortmess:append('A')
@@ -4578,7 +4587,14 @@ local function flash_changed_region()
     local e = vim.fn.getpos("']")
     if s[2] == 0 or e[2] == 0 then return end
 
+    -- An empty register puts nothing, and the marks still span a character.
+    if table.concat(vim.v.event.regcontents or {}, '') == '' then return end
+
     local linewise = vim.v.event.regtype:sub(1, 1) == 'V'
+    -- Blockwise: "\22" and the block's width in screen columns. The marks
+    -- are its corners, so the charwise rule flashed whole middle lines.
+    local block_width = tonumber(vim.v.event.regtype:match('^\22(%d+)'))
+    local block_left = block_width and vim.fn.virtcol("'[", 1)[1]
     local lines = vim.api.nvim_buf_get_lines(0, s[2] - 1, e[2], false)
     if #lines == 0 then return end
 
@@ -4587,8 +4603,19 @@ local function flash_changed_region()
       local first, last
       if linewise then
         first, last = 0, #text
+      elseif block_width then
+        -- The same screen columns on every line; a line that ends left of
+        -- the block has nothing in it.
+        local lnum = s[2] + i - 1
+        local line_end = vim.fn.virtcol({ lnum, '$' }) - 1
+        first, last = 0, 0
+        if block_left <= line_end then
+          first = vim.fn.virtcol2col(0, lnum, block_left) - 1
+          local right = vim.fn.virtcol2col(0, lnum, math.min(block_left + block_width - 1, line_end))
+          last = right - 1 + #vim.fn.strcharpart(text:sub(right), 0, 1)
+        end
       else
-        -- Charwise (and approximately blockwise): clamp the marks to this line.
+        -- Charwise: clamp the marks to this line.
         first = (i == 1) and (s[3] - 1) or 0
         last = #text
         if i == #lines then

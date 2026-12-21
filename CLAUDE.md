@@ -598,10 +598,26 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   default `j` at the edge scrolls one line, as in Vim. nvim's scroll report
   arrives before the caret update of the same push, so `HandleFollowScroll`
   takes the edge step, padding included, in one move; with smooth scrolling
-  on it glides (`SmoothScroller.GlideToShow`,
+  on it glides (`SmoothScroller.EdgeStep`,
   `vsneo_scroll_edge_animation_length`, 0.1 s), and a held key
   retargets the running glide. The caret apply (`KeepScrollPadding`) covers
-  the steps nvim did not scroll for (CodeLens: the view holds fewer lines). External toplines retain nvim's native
+  the steps nvim did not scroll for (CodeLens: the view holds fewer lines).
+  Plain wheel notches glide on the same spring, in pixels
+  (`SmoothWheelProcessor`, `SmoothScroller.Wheel`); nvim is told the estimated
+  landing topline at once (`NoteWheelTarget`), so a key pressed mid-glide acts
+  on the window the wheel is headed for. `KeepScrollPadding` stands aside
+  while the wheel glides: nvim moving its cursor into that window's
+  'scrolloff' rows is not an edge step, and taking it for one cancelled the
+  glide short of the topline nvim held.
+  Across a document switch nvim's window still shows the document being left
+  until `nvim_win_set_buf` returns (`TextViewCreationListener.SwitchingNvimBuffer`):
+  caret and viewport pushes wait and nvim's reports are dropped meanwhile -
+  applied, they put `gd` into another file at its top and left a `<C-o>`
+  target off screen. Jumps made through Visual Studio commands (`CenterAfter`
+  in `VSNeo_ExtensionPackage.Commands.cs`: definition, back/forward, errors)
+  land centered, as `gdzz` would: `CenterWhenLanded` polls for the caret to
+  move and settle, and gives up after two seconds or at the user's next key,
+  click or wheel notch. External toplines retain nvim's native
   padding correction: temporarily zeroing and restoring the option does not
   work because restoring it immediately adjusts the window again.
   nvim does not service RPC between the keys of a sequence (`gg`, `dw`, `"a`),

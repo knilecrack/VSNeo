@@ -266,9 +266,9 @@ public sealed partial class VSNeo_ExtensionPackage
     /// caret differs from now and has held still for one tick. Polled, because
     /// a navigation may complete asynchronously (Roslyn) or in another
     /// document whose view attaches later. Gives up after two seconds, or at
-    /// the next key sent to nvim: a jump with nowhere to go (empty history,
-    /// gd on a keyword) never moves, and the j typed after it is not the
-    /// landing - it recentered the view. UI thread.
+    /// the next key, click or wheel notch: a jump with nowhere to go (empty
+    /// history, gd on a keyword) never moves, and the j typed after it is not
+    /// the landing - it recentered the view. UI thread.
     /// </summary>
     private static void CenterWhenLanded()
     {
@@ -289,6 +289,30 @@ public sealed partial class VSNeo_ExtensionPackage
         var timer = new System.Windows.Threading.DispatcherTimer(
             System.Windows.Threading.DispatcherPriority.Background)
         { Interval = TimeSpan.FromMilliseconds(50) };
+
+        // Any key, click or wheel notch after the command is the user's next
+        // move, not the landing: keys sent to nvim are counted, but a click
+        // or the Visual Studio-side u moves the caret without one, and the
+        // view recentered under the mouse.
+        var input = System.Windows.Input.InputManager.Current;
+        System.Windows.Input.PreProcessInputEventHandler? onInput = null;
+        void Stop()
+        {
+            timer.Stop();
+            input.PreProcessInput -= onInput;
+        }
+
+        onInput = (s, e) =>
+        {
+            var routed = e.StagingItem.Input.RoutedEvent;
+            if (routed == System.Windows.Input.Keyboard.PreviewKeyDownEvent
+                || routed == System.Windows.Input.Mouse.PreviewMouseDownEvent
+                || routed == System.Windows.Input.Mouse.PreviewMouseWheelEvent)
+            {
+                Stop();
+            }
+        };
+        input.PreProcessInput += onInput;
         timer.Tick += (s, e) =>
         {
             ThreadHelper.ThrowIfNotOnUIThread();
@@ -296,7 +320,7 @@ public sealed partial class VSNeo_ExtensionPackage
             if (++ticks > 40 || view == null || view.IsClosed
                 || (session?.InputCount ?? 0) != startKeys)
             {
-                timer.Stop();
+                Stop();
                 return;
             }
 
@@ -310,7 +334,7 @@ public sealed partial class VSNeo_ExtensionPackage
                 return;
             }
 
-            timer.Stop();
+            Stop();
             view.ViewScroller.EnsureSpanVisible(
                 new Microsoft.VisualStudio.Text.SnapshotSpan(caret, 0),
                 Microsoft.VisualStudio.Text.Editor.EnsureSpanVisibleOptions.AlwaysCenter);

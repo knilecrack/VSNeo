@@ -61,6 +61,10 @@ internal sealed class SmoothScroller
     public static bool IsAnimating(ITextView view) =>
         view.Properties.TryGetProperty(typeof(SmoothScroller), out SmoothScroller s) && s._animating;
 
+    /// <summary>True while the running glide is the mouse wheel's. Never creates a scroller.</summary>
+    public static bool IsWheeling(ITextView view) =>
+        view.Properties.TryGetProperty(typeof(SmoothScroller), out SmoothScroller s) && s._wheel;
+
     /// <summary>
     /// Animates the view so <paramref name="editLine"/> ends up as the top
     /// line. False when animation is off or pointless; the caller then
@@ -150,8 +154,8 @@ internal sealed class SmoothScroller
     /// A mouse-wheel scroll of <paramref name="rows"/> rows (positive is
     /// down), glided like Neovide's: each notch adds to the distance the
     /// spring still has to cover, so a flick gathers speed and settles
-    /// instead of stepping. False when animation is off; Visual Studio then
-    /// scrolls as it always did.
+    /// instead of stepping. False when animation is off or VSNeo is disabled;
+    /// Visual Studio then scrolls as it always did.
     ///
     /// In pixels, as Visual Studio's own wheel, not in visual lines like
     /// nvim's scrolls: a word-wrapped line or one with CodeLens above it is
@@ -162,7 +166,7 @@ internal sealed class SmoothScroller
     {
         Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
         int ms = VSNeo_ExtensionPackage.Session?.State?.ScrollAnimationMs ?? 0;
-        if (ms <= 0 || !SystemParameters.ClientAreaAnimation
+        if (ms <= 0 || !Infrastructure.VSNeoSettings.Enabled || !SystemParameters.ClientAreaAnimation
             || Infrastructure.RenderTier.ReduceEffects(_view.VisualElement)
             || _view.IsClosed || _view.InLayout)
         {
@@ -286,6 +290,10 @@ internal sealed class SmoothScroller
     {
         if (_wheel)
         {
+            // Only the follow-scroll gets here under a wheel glide (nvim
+            // scrolled for a key; KeepScrollPadding stands aside): nvim's
+            // topline is exact, the wheel's rest is dropped. The caller sends
+            // the view's topline when no step follows.
             Cancel();
         }
 
@@ -301,8 +309,16 @@ internal sealed class SmoothScroller
         // that fit come from the last layout at rest. Fully visible lines
         // only, at both ends: after a scroll to the bottom edge the first
         // line is cut off, and counting it made the glide land a line short.
+        // ScrollTo forgets the count, and a step during its glide must not
+        // measure that fractional layout either (a row short: after <C-b>,
+        // a j landed the view a line past nvim's window).
+        // ponytail: viewport / line height until the next rest; CodeLens
+        // rows make it a row generous for that one glide.
         int restFirst = -1;
-        if (!_animating || _restRows <= 0)
+        int rows = _restRows > 0
+            ? _restRows
+            : Math.Max(1, (int)(_view.ViewportHeight / Math.Max(1, _view.LineHeight)));
+        if (!_animating)
         {
             int last = -1;
             for (int i = 0; i < lines.Count; i++)
@@ -324,7 +340,7 @@ internal sealed class SmoothScroller
                 return EdgeStepResult.None;
             }
 
-            _restRows = last - restFirst + 1;
+            rows = _restRows = last - restFirst + 1;
         }
 
         int cursor = VisualLineOf(cursorLine);
@@ -333,7 +349,7 @@ internal sealed class SmoothScroller
             return EdgeStepResult.None;
         }
 
-        int pad = Math.Max(0, Math.Min(padding, (_restRows - 1) / 2));
+        int pad = Math.Max(0, Math.Min(padding, (rows - 1) / 2));
         int maxVisual = Math.Max(0, _view.VisualSnapshot.LineCount - 1);
         int edge = below ? Math.Min(maxVisual, cursor + pad) : Math.Max(0, cursor - pad);
 
@@ -342,7 +358,7 @@ internal sealed class SmoothScroller
         // which counted a top line under half cut off as on screen and left
         // a k onto it clipped.
         int top = _animating ? _target : restFirst;
-        int wanted = below ? Math.Max(top, edge - _restRows + 1) : Math.Min(top, edge);
+        int wanted = below ? Math.Max(top, edge - rows + 1) : Math.Min(top, edge);
         if (wanted == top)
         {
             return _animating ? EdgeStepResult.Glide : EdgeStepResult.None;

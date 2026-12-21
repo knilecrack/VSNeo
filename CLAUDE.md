@@ -151,7 +151,8 @@ every consumer.
                                             on empty lines, where VS's overwrite caret is a bar;
                                             Draw.cs places it, Blink.cs animates it, Settings.cs caches
                                             the parsed guicursor strings (CursorStyleDecision.cs, tested)
-      Editor/SmoothScroller.cs              Neovide scroll animation for nvim-driven scrolls
+      Editor/SmoothScroller.cs              Neovide scroll animation for nvim-driven scrolls and the wheel;
+                                            SmoothWheelProcessor.cs hands it the wheel notches
       Editor/JumpBeacon.cs                  beacon.nvim-style flash after big jumps and on focus
       Editor/ModeLineTint.cs                modes.nvim-style mode-colored cursor line
       Editor/RemoteLineEdit.cs              nvim line event -> VS span + text, the line-break rules (unit-tested)

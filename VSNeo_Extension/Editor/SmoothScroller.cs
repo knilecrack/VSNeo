@@ -11,7 +11,7 @@ namespace VSNeo_Extension.Editor;
 /// &lt;C-u&gt;, &lt;C-f&gt;, &lt;C-b&gt;, zz/zt/zb, &lt;C-e&gt;/&lt;C-y&gt; and the
 /// far jumps (G, n) whose window move arrives as a topline report.
 /// ViewportSynchronizer.ApplyScroll hands the target here instead of
-/// jumping; wheel scrolling stays Visual Studio's own.
+/// jumping. Plain mouse-wheel notches glide too (SmoothWheelProcessor).
 ///
 /// The position is a critically damped spring - the cursor trail's, one
 /// dimension - measured in visual lines: lines of the visual snapshot, where
@@ -30,7 +30,7 @@ namespace VSNeo_Extension.Editor;
 /// - CursorSynchronizer skips Caret.EnsureVisible while this animates: nvim
 ///   keeps its cursor inside its window, which is where the animation ends,
 ///   and an instant EnsureVisible mid-flight would yank the view.
-/// - Anything else scrolling the view (the wheel, a VS navigation) cancels
+/// - Anything else scrolling the view (the scrollbar, a VS navigation) cancels
 ///   the animation instead of being fought: a frame that finds the view
 ///   somewhere it did not put it stops.
 /// </summary>
@@ -133,6 +133,62 @@ internal sealed class SmoothScroller
         _elapsed = 0;
         _animating = true;
         Show(_position);
+        StartFrames();
+        return true;
+    }
+
+    private double _wheelRows;   // a precision touchpad's leftover fraction of a row
+
+    /// <summary>
+    /// A mouse-wheel scroll of <paramref name="rows"/> visual lines (positive
+    /// is down), glided like Neovide's: each notch moves the spring's target,
+    /// so a flick gathers speed and settles instead of stepping. Measured
+    /// from the running glide's target, so notches add up. False when
+    /// animation is off; Visual Studio then scrolls as it always did.
+    /// </summary>
+    public bool Wheel(double rows)
+    {
+        int ms = VSNeo_ExtensionPackage.Session?.State?.ScrollAnimationMs ?? 0;
+        if (ms <= 0 || !SystemParameters.ClientAreaAnimation
+            || Infrastructure.RenderTier.ReduceEffects(_view.VisualElement)
+            || _view.IsClosed || _view.InLayout
+            || !TryGetCurrentPosition(out double current))
+        {
+            return false;
+        }
+
+        if (!_animating)
+        {
+            _position = current;
+            _velocity = 0;
+            _lastShown = current;
+            _target = (int)Math.Round(current);
+        }
+
+        // Touchpads send fractions of a notch; keep them until they make a
+        // row, and drop them when the direction turns.
+        if (Math.Sign(rows) != Math.Sign(_wheelRows))
+        {
+            _wheelRows = 0;
+        }
+
+        _wheelRows += rows;
+        int step = (int)_wheelRows;
+        _wheelRows -= step;
+
+        int maxVisual = Math.Max(0, _view.VisualSnapshot.LineCount - 1);
+        int target = Math.Max(0, Math.Min(maxVisual, _target + step));
+        _ensureVisual = -1;
+        _restRows = 0;
+        _target = target;
+        if (!_animating && Math.Abs(target - current) < 0.01)
+        {
+            return true;
+        }
+
+        _length = ms / 1000.0;
+        _elapsed = 0;
+        _animating = true;
         StartFrames();
         return true;
     }
@@ -266,6 +322,20 @@ internal sealed class SmoothScroller
         _length = ms / 1000.0;
         _elapsed = 0;
         _animating = true;
+
+        // A spring chasing a held key trails it by about half its length -
+        // over a line at key-repeat rate - and the caret, which sits on the
+        // text, left the screen with it. Neovide draws its cursor on the
+        // grid, never off it. Here the glide may trail by the padding plus
+        // half a row, so the cursor line is always at least half on screen.
+        // ponytail: a fixed half row; make it an option if it reads as a stutter.
+        double maxLag = pad + 0.5;
+        if (Math.Abs(_target - _position) > maxLag)
+        {
+            _position = _target - Math.Sign(_target - _position) * maxLag;
+            Show(_position);
+        }
+
         StartFrames();
         return EdgeStepResult.Glide;
     }
@@ -359,7 +429,7 @@ internal sealed class SmoothScroller
             dt = 1.0 / 30;
         }
 
-        // Someone else scrolled (the wheel, a VS navigation): give way.
+        // Someone else scrolled (the scrollbar, a VS navigation): give way.
         if (TryGetCurrentPosition(out double actual) && !double.IsNaN(_lastShown)
             && Math.Abs(actual - _lastShown) > 0.75)
         {

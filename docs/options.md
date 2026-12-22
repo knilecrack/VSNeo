@@ -539,7 +539,7 @@ Inside the picker:
 | `F1`, `Ctrl+/` | Every key and picker, in the picker itself (`?` in prompt normal mode) |
 | `Tab`, `Ctrl+G` | Next mode: Files, Grep, Current File, Symbols, Git, Files & Folders |
 | `Ctrl+R` | Match mode. Grep: plain, regex, fuzzy, any (`a\|b` matches either literal). Find Files: fuzzy, plain (a literal piece of the path, smart case), glob (`**/*Test*.cs`). The prompt shows which; both are saved per solution |
-| `Ctrl+D` | Grep rows: definitions only |
+| `Ctrl+D` | Grep rows: definitions only. Live Grep searches again and lists up to 100 definitions from the whole workspace; Current File filters the rows it has |
 | `Ctrl+F` | Grep inside the selected file or folder |
 | `Enter` / `Ctrl+V` / `Ctrl+X` | Open the pick / in a new vertical tab group (`:vsp`) / in a split (`:sp`). Picks land in normal mode. `Ctrl+V` takes the paste chord; `Shift+Insert` still pastes |
 | `Ctrl+Space` | Mark the selected row for quickfix export. Marked rows show `+`; toggling moves to the next result. With no marked rows, every listed result is exported |
@@ -553,8 +553,9 @@ Inside the picker:
 
 ### Quickfix workflows
 
-Marks belong to the current result set and reset when new results arrive. The
-current definitions-only filter applies to both marked and unmarked exports.
+Marks belong to the current result set and reset when new results arrive -
+`Ctrl+D` in Live Grep included, since it searches again. The current
+definitions-only filter applies to both marked and unmarked exports.
 
 After a replace or new-list export, `:cnext` / `:cprev` (or `]q` / `[q`)
 walks the entries and `:clist` displays them in VSNeo's command-output panel.

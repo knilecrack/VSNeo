@@ -19,8 +19,9 @@
 //                                        match: fuzzy (default) | plain | glob
 //   mixed     query currentFile? max  -> {items:[File + isDirectory], location}
 //   git       query max               -> [File]
-//   grep      query mode max          -> {matches:[Match], regexError}
+//   grep      query mode max defs?    -> {matches:[Match], regexError}
 //                                        mode: plain | regex | fuzzy | any
+//                                        defs: true keeps only lines that declare something
 //   symbols   dir query max           -> [Symbol]
 //   track     query path              -> null       frecency + history learning
 //
@@ -266,7 +267,8 @@ internal sealed class EngineServer : IDisposable
                     "any" => FffNativeClient.GrepMode.Any,
                     _ => FffNativeClient.GrepMode.Plain,
                 };
-                FffNativeClient.GrepResult found = await client.GrepAsync(query, mode, max, ct);
+                bool defs = req.TryGetProperty("defs", out JsonElement d) && d.ValueKind == JsonValueKind.True;
+                FffNativeClient.GrepResult found = await client.GrepAsync(query, mode, max, ct, defs);
                 return Result(id, w =>
                 {
                     w.WriteStartObject();

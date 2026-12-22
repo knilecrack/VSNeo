@@ -11,6 +11,24 @@ local h = t.setup({ name = 'C:/test/viewport.lua' })
 -- clamp cases pass the window's actual height, as the extension would.
 local H = vim.api.nvim_win_get_height(0)
 
+-- the default (issue 159): a view scrolled away from the caret moves nothing
+-- in nvim - cursor on the caret, window around it - so the next key acts
+-- from the caret, and the extension is told so
+vim.api.nvim_win_set_cursor(0, { 33, 0 })
+vsneo.note_viewport(20, H, 33, 0, true)
+local top_before = vim.fn.line('w0')
+t.clear(h)
+t.eq(vsneo.note_viewport(70, H, 33, 0, false), 'away', 'a caret scrolled off screen should answer away')
+t.eq(vim.api.nvim_win_get_cursor(0)[1], 33, 'away: the cursor stays on the caret')
+t.eq(vim.fn.line('w0'), top_before, 'away: the window stays around the cursor')
+t.eq(t.report(h, 'vsneo_state'), nil, 'away: nothing is pushed')
+vim.cmd('normal! j')
+t.eq(vim.api.nvim_win_get_cursor(0)[1], 34, 'away: j moves from the caret')
+t.eq(vsneo.note_viewport(20, H, 34, 0, true), true, 'the caret back on screen applies as before')
+
+-- Everything below is Vim's rule, opt-in: the cursor is clamped into the view.
+vim.g.vsneo_wheel_moves_cursor = true
+
 -- in-window: topline applies, cursor takes the caret's exact position
 vim.api.nvim_win_set_cursor(0, { 10, 0 })
 vsneo.note_viewport(8, 40, 10, 0, true)
@@ -163,6 +181,38 @@ vim.fn.feedkeys('v', 'nx')
 t.eq(vim.api.nvim_get_mode().mode:sub(1, 1), 'v', 'test setup: not in visual mode')
 vsneo.note_viewport(1, 40, 90, 0, false)
 t.eq(vim.api.nvim_win_get_cursor(0)[1], 30, 'visual-mode note_viewport must not move the cursor')
+vim.fn.feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'nx')
+
+-- a wheel scroll further than a window (issue 159): the clamp moves nvim's
+-- cursor far outside its old window, nvim centres on it, and the clamp's own
+-- push reported that centred topline before winrestview set the real one -
+-- the view was pulled back half a screen. No push may carry a topline other
+-- than the one Visual Studio sent.
+vim.api.nvim_win_set_cursor(0, { 5, 0 })
+vsneo.note_viewport(1, H, 5, 0, true)
+t.clear(h)
+vsneo.note_viewport(60, H, 5, 0, false)
+t.eq(vim.fn.line('w0'), 60, 'a far wheel scroll: the window lands on the topline sent')
+for _, s in ipairs(t.reports(h, 'vsneo_state')) do
+  t.expect(s[5] == -1 or s[5] == 59,
+    'a far wheel scroll must not report a transitional topline (got ' .. tostring(s[5]) .. ')')
+end
+
+-- a mouse selection made after a wheel scroll in visual mode (issue 159):
+-- note_viewport deferred, so nvim's window is still at the old place, and
+-- the hand-back must put it on Visual Studio's topline - revealing the cursor
+-- on its own, nvim reported a topline the view never had and pulled it back
+vim.api.nvim_win_set_cursor(0, { 5, 0 })
+vsneo.note_viewport(1, H, 5, 0, true)
+vim.fn.feedkeys('v', 'nx')
+t.eq(vsneo.note_viewport(60, H, 5, 0, false), 'deferred', 'test setup: visual mode defers')
+t.eq(vim.fn.line('w0'), 1, 'test setup: the deferred window stays behind')
+t.clear(h)
+vsneo.visual_select(62, 0, 63, 3, 60)
+t.eq(vim.fn.line('w0'), 60, 'visual_select should put the window on the topline Visual Studio sent')
+t.eq(t.report(h, 'vsneo_state')[5], 59, 'visual_select should report that topline, 0-based')
+t.eq(vim.api.nvim_win_get_cursor(0)[1], 63, 'visual_select keeps the cursor on the selection end')
+t.eq(vim.fn.line('v'), 62, 'visual_select keeps the anchor')
 vim.fn.feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'nx')
 
 -- The command-line guard (an incsearch match IS the cursor) cannot be tested

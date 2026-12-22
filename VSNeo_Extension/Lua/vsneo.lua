@@ -953,7 +953,7 @@ _G.vsneo = {
   -- already active is left first: 'v' from visual would exit instead of
   -- re-anchoring. Verified against nvim 0.12: 'normal! v' enters charwise
   -- visual synchronously, and win_set_cursor from there extends it.
-  visual_select = function(arow, acol, crow, ccol)
+  visual_select = function(arow, acol, crow, ccol, topline)
     local m = vim.api.nvim_get_mode().mode
     -- Visual, replace and operator-pending all leave through <Esc>; a mouse
     -- selection made in any of them re-anchors from normal mode.
@@ -964,6 +964,18 @@ _G.vsneo = {
     vim.api.nvim_win_set_cursor(0, { arow, acol })
     vim.cmd('normal! v')
     vim.api.nvim_win_set_cursor(0, { crow, ccol })
+    -- topline (1-based, optional) is Visual Studio's first visible line. The
+    -- selection was made in that view, and nvim's window can be elsewhere:
+    -- note_viewport defers in visual mode, or its update is still waiting.
+    -- The cursor moves above then scrolled nvim's window just to reveal the
+    -- cursor, and the push reported a topline the view never had - a mouse
+    -- selection after a wheel scroll pulled the view back (issue 159).
+    -- note_viewport will not fix it from here (visual: deferred), so the
+    -- window goes where Visual Studio's is before anything is reported.
+    if topline ~= nil and topline > 0 then
+      vim.fn.winrestview({ topline = math.min(topline, vim.fn.line('$')) })
+      vs_top = vim.fn.line('w0')
+    end
     push()
   end,
 
@@ -1077,6 +1089,20 @@ _G.vsneo = {
       return 'deferred'
     end
 
+    -- The view scrolled away from the caret (the wheel, the scroll bar). By
+    -- default nothing moves here: nvim's cursor stays on the caret and its
+    -- window around it, so the next key acts from the caret and Visual
+    -- Studio's view comes back to it (issue 159: clamped into the view, the
+    -- cursor left the caret unseen, and j landed at the edge of whatever
+    -- was on screen). vim.g.vsneo_wheel_moves_cursor = true is Vim's rule
+    -- instead, below: the cursor is clamped into the window, so H/M/L and
+    -- the next motion work on what is on screen. 'away' is not 'deferred':
+    -- the extension re-sends on its own once the caret is visible again.
+    if not caret_visible then
+      local v = vim.g.vsneo_wheel_moves_cursor
+      if not (v == true or v == 1) then return 'away' end
+    end
+
     -- The same for the window: zz, zt, zb, <C-e> and <C-y> scroll without
     -- moving the cursor, so the check above cannot see them. A request
     -- queued behind the first z (any resize flushes; the old showcmd margin
@@ -1144,10 +1170,18 @@ _G.vsneo = {
       -- Vim: flagged synthetic, the caret stayed drawn on a line nvim had
       -- left, and dd deleted nvim's line, not the one under the caret.
       synthetic_cursor = not caret_visible or row == caretline
-      vim.api.nvim_win_set_cursor(0, { row, col })
+      -- No topline in these pushes: the window is not placed until
+      -- winrestview below. A cursor moved further than a window makes nvim
+      -- centre on it first, and that centred topline, reported, pulled
+      -- Visual Studio's view back half a screen after a long wheel scroll
+      -- (issue 159) - the real one, reported after, was dropped as an echo.
+      scroll_silent = true
+      local moved, err = pcall(vim.api.nvim_win_set_cursor, 0, { row, col })
       -- CursorMoved fired inside the call has already consumed the latch;
       -- deferred, it has not - push now and the late push dedupes against it.
-      if synthetic_cursor then push() end
+      if moved and synthetic_cursor then push() end
+      scroll_silent = false
+      if not moved then error(err, 0) end
     end
 
     vim.fn.winrestview({ topline = topline })

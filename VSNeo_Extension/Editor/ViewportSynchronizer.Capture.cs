@@ -376,6 +376,20 @@ internal sealed partial class ViewportSynchronizer
                     return;
                 }
 
+                // The caret is off screen and nvim's window stayed with it
+                // (the default; see note_viewport). No echo of this topline
+                // will come, and its entry must not swallow a real scroll
+                // there. _sentClamp re-sends when the caret is visible again.
+                if (t.Result is string away && away == "away")
+                {
+                    lock (_sentEchoes)
+                    {
+                        _sentEchoes.RemoveAll(e => e.Key == top);
+                    }
+
+                    return;
+                }
+
                 if (!(t.Result is bool applied) || applied)
                 {
                     return;

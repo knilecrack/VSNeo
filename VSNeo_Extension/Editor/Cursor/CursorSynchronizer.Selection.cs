@@ -532,13 +532,21 @@ internal sealed partial class CursorSynchronizer
         ToLineByteColumn(vimAnchor, out int anchorLine, out int anchorColumn);
         ToLineByteColumn(vimCursor, out int cursorLine, out int cursorColumn);
 
+        // The view's first line goes along (0 when there is no layout): nvim's
+        // window may not be where the selection was made, and left to reveal
+        // its cursor on its own it reports a topline this view never had.
+        var lines = view.TextViewLines;
+        int topLine = lines != null && lines.Count > 0
+            ? lines.FirstVisibleLine.Start.GetContainingLine().LineNumber + 1
+            : 0;
+
         // Same convention as nvim_win_set_cursor: 1-based rows, 0-based
         // byte columns. One RPC, so the re-anchor cannot interleave with
         // anything else on the channel.
         Observe(session.RequestAsync(
             "nvim_exec_lua",
             "vsneo.visual_select(...)",
-            new object[] { anchorLine + 1, anchorColumn, cursorLine + 1, cursorColumn }));
+            new object[] { anchorLine + 1, anchorColumn, cursorLine + 1, cursorColumn, topLine }));
 
         // nvim's cursor lands on vimCursor; record it as pushed so the
         // redraw echoing this conversion is not sent straight back.

@@ -165,6 +165,25 @@ Shift+wheel and a "one screen per notch" wheel setting stay Visual Studio's.
 | `vim.g.vsneo_scroll_edge_animation_length` | `0.1` | Seconds, for `j`/`k` past the window edge. `0` = instant one-line steps. Independent of the length above. Much past `0.15` and a held key outruns the view. |
 | `vim.g.vsneo_scroll_animation_far_lines` | `1` | Past one screen, only the last N lines animate, so `G` in a long file is not a slow ride. |
 | `vim.g.vsneo_edge_jump` | `false` | `true`: with `scrolloff` 0, `j`/`k` past the window edge jumps half a screen instead of scrolling one line. Read at startup and on `:source`. |
+| `vim.g.vsneo_wheel_moves_cursor` | `false` | What a key does after the view is scrolled away from the caret (wheel, scroll bar). `false`: the caret stays where it was, the key acts from it and the view returns there. `true`: Vim's rule - nvim's cursor is moved into the visible window, so `H`/`M`/`L`, `zz` and the next motion work on what is on screen (the caret is not redrawn until that key). Read on every scroll. |
+
+### Scrolling away from the caret
+
+Scroll the view with the wheel or the scroll bar until the caret is off
+screen, then press a key. By default the caret has not moved: with it on
+line 33, `j` goes to line 34 and the view scrolls back there, and `H`/`M`/`L`,
+`zz` and `<C-d>` likewise act on the window the caret was left in. A click in
+the new view moves the caret there, as always.
+
+`vim.g.vsneo_wheel_moves_cursor = true` is Vim's own rule instead (the cursor
+never leaves the window): nvim's cursor follows the view to its nearest edge,
+'scrolloff' rows in, so `H`/`M`/`L` pick a line you can see and `j` continues
+from that edge. Visual Studio's caret is not redrawn while you scroll - it
+jumps to nvim's cursor on the next key - and scrolling the old line back into
+view puts the cursor on it again. This was the only behaviour through 1.9.0.
+
+Set it in the config, or live with `:let g:vsneo_wheel_moves_cursor = v:true`;
+it applies from the next scroll.
 
 ## Jump beacon
 

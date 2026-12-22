@@ -347,7 +347,18 @@ internal sealed partial class CursorSynchronizer
             _lastAppliedLine = toLine;
             if (view.Caret.Position.BufferPosition != target)
             {
+                bool wasAway = IsOffScreen(view, view.Caret.Position.BufferPosition);
                 view.Caret.MoveTo(target);
+
+                // The view had been scrolled away from the caret, and a key
+                // moved it: back to the window nvim kept around its cursor,
+                // which is the view as it was left. EnsureVisible alone put
+                // the caret on the nearest edge of wherever the wheel went.
+                // No edge step then: the view is not at an edge of anything.
+                if (wasAway && ReturnToNvimWindow(view, toLine))
+                {
+                    fromLine = -1;
+                }
 
                 // Not while a smooth scroll is under way: it is headed for
                 // nvim's window, which always contains nvim's cursor, and
@@ -513,6 +524,52 @@ internal sealed partial class CursorSynchronizer
         _samples = 0;
         _totalMs = 0;
         _maxMs = 0;
+    }
+
+    /// <summary>No laid-out line holds the position: scrolled out of the view. UI thread.</summary>
+    private static bool IsOffScreen(IWpfTextView view, Microsoft.VisualStudio.Text.SnapshotPoint point)
+    {
+        var lines = view.TextViewLines;
+        if (lines == null || lines.Count == 0)
+        {
+            return false;
+        }
+
+        var line = lines.GetTextViewLineContainingBufferPosition(point);
+        return line == null || line.VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.Hidden;
+    }
+
+    /// <summary>
+    /// Scrolls the view to nvim's topline when that window holds the line
+    /// the caret just moved to; otherwise leaves it to EnsureVisible (the
+    /// report is stale, or a jump whose own scroll report already ran).
+    /// Row count from the viewport, folds ignored: only a plausibility
+    /// check. UI thread.
+    /// </summary>
+    private static bool ReturnToNvimWindow(IWpfTextView view, int toLine)
+    {
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        if (state == null || SmoothScroller.IsAnimating(view) || !IsOffScreen(view, view.Caret.Position.BufferPosition))
+        {
+            return false;
+        }
+
+        int top = state.TopLine;
+        double lineHeight = view.LineHeight;
+        int rows = lineHeight > 0.5 ? (int)(view.ViewportHeight / lineHeight) : 0;
+        var snapshot = view.TextSnapshot;
+        if (top < 0 || top >= snapshot.LineCount || toLine < top || toLine >= top + rows)
+        {
+            return false;
+        }
+
+        if (!SmoothScroller.For(view).ScrollTo(top))
+        {
+            view.DisplayTextLineContainingBufferPosition(
+                snapshot.GetLineFromLineNumber(top).Start, 0.0, ViewRelativePosition.Top);
+        }
+
+        return true;
     }
 
     /// <summary>

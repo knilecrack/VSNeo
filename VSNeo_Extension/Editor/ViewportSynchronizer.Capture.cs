@@ -287,7 +287,9 @@ internal sealed partial class ViewportSynchronizer
         // window always contains its own cursor, so the topline was
         // refused - which is what left H/M/L aiming at wherever you
         // scrolled from. Now the caret position goes along with the
-        // topline and the companion clamps nvim's cursor into the window
+        // topline. By default the companion then answers 'away' and leaves
+        // nvim's window with the caret, on purpose (keys act from the
+        // caret); with vsneo_wheel_moves_cursor it clamps nvim's cursor into the window
         // (flagged synthetic, so the caret here is not dragged along) -
         // but only when the caret is genuinely off screen, as decided by
         // the captured visibility flag. Line arithmetic called a caret
@@ -362,10 +364,14 @@ internal sealed partial class ViewportSynchronizer
                 "return vsneo.note_viewport(...)",
                 new object[] { top + 1, height, caret + 1, caretCol, caretInWindow,
                                knownLine + 1, knownCol, hub.TopLine + 1 });
+            Log.Key("viewport: sent top " + top + " caret " + caret + (caretInWindow ? " (visible)" : " (off screen)")
+                + ", nvim cursor " + knownLine + " top " + hub.TopLine);
             _ = request.ContinueWith(t =>
             {
                 if (t.IsFaulted)
                 { _ = t.Exception; return; }
+
+                Log.Key("viewport: top " + top + " answered " + (t.Result ?? "nil"));
 
                 if (t.Result is string answer && answer == "deferred")
                 {
@@ -373,6 +379,20 @@ internal sealed partial class ViewportSynchronizer
                     Volatile.Write(ref _deferred, 1);
                     // The mode may have ended while the answer was on the wire.
                     OnNvimModeChanged(hub.Mode);
+                    return;
+                }
+
+                // The caret is off screen and nvim's window stayed with it
+                // (the default; see note_viewport). No echo of this topline
+                // will come, and its entry must not swallow a real scroll
+                // there. _sentClamp re-sends when the caret is visible again.
+                if (t.Result is string away && away == "away")
+                {
+                    lock (_sentEchoes)
+                    {
+                        _sentEchoes.RemoveAll(e => e.Key == top);
+                    }
+
                     return;
                 }
 

@@ -171,6 +171,15 @@ local synthetic_cursor = false
 -- push() reports -1 as the topline: "no scroll information in this push".
 local scroll_silent = false
 
+-- Set when set_cursor did scroll nvim's window: over RPC the CursorMoved and
+-- WinScrolled pushes of that move fire after the call has returned, outside
+-- scroll_silent, and reported the transitional topline anyway - a click in a
+-- view scrolled away from nvim's window, or a debugger step to a line outside
+-- it, moved the view to wherever nvim had centred (issue 159). Pushes report
+-- no topline until Visual Studio places the window (note_viewport,
+-- set_topline, visual_select) or the user types a key, whose scroll is real.
+local quiet_top = false
+
 -- The first visible line (1-based) Visual Studio last put nvim's window at
 -- (set_cursor, set_topline, note_viewport). note_viewport's topline guard
 -- accepts it beside the one Visual Studio last heard reported: the report of

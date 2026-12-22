@@ -171,6 +171,15 @@ local synthetic_cursor = false
 -- push() reports -1 as the topline: "no scroll information in this push".
 local scroll_silent = false
 
+-- Set when set_cursor did scroll nvim's window: over RPC the CursorMoved and
+-- WinScrolled pushes of that move fire after the call has returned, outside
+-- scroll_silent, and reported the transitional topline anyway - a click in a
+-- view scrolled away from nvim's window, or a debugger step to a line outside
+-- it, moved the view to wherever nvim had centred (issue 159). Pushes report
+-- no topline until Visual Studio places the window (note_viewport,
+-- set_topline, visual_select) or the user types a key, whose scroll is real.
+local quiet_top = false
+
 -- The first visible line (1-based) Visual Studio last put nvim's window at
 -- (set_cursor, set_topline, note_viewport). note_viewport's topline guard
 -- accepts it beside the one Visual Studio last heard reported: the report of
@@ -652,7 +661,7 @@ local function push()
   -- col is already a 0-based byte offset, which is what ColumnMapper wants.
   -- line('w0') is the first visible line: zz, zt, zb and <C-e> move only
   -- this and never the cursor, so without it they are invisible.
-  local w0 = scroll_silent and -1 or (vim.fn.line('w0') - 1)
+  local w0 = (scroll_silent or quiet_top) and -1 or (vim.fn.line('w0') - 1)
   vim.rpcnotify(chan, 'vsneo_state',
     m, pos[1] - 1, pos[2], w0, aline, acol, to_eol, syn)
 end
@@ -726,7 +735,8 @@ end
 -- processed; the extension drops a push that changes nothing, so the
 -- normal case costs one notification per Escape.
 local esc_key = vim.api.nvim_replace_termcodes('<Esc>', true, false, true)
-vim.on_key(function(key)
+vim.on_key(function(key, typed)
+  if typed ~= nil and typed ~= '' then quiet_top = false end   -- see quiet_top
   if key == esc_key then vim.schedule(push) end
 end, vim.api.nvim_create_namespace('vsneo_esc_push'))
 
@@ -953,7 +963,7 @@ _G.vsneo = {
   -- already active is left first: 'v' from visual would exit instead of
   -- re-anchoring. Verified against nvim 0.12: 'normal! v' enters charwise
   -- visual synchronously, and win_set_cursor from there extends it.
-  visual_select = function(arow, acol, crow, ccol)
+  visual_select = function(arow, acol, crow, ccol, topline)
     local m = vim.api.nvim_get_mode().mode
     -- Visual, replace and operator-pending all leave through <Esc>; a mouse
     -- selection made in any of them re-anchors from normal mode.
@@ -964,6 +974,19 @@ _G.vsneo = {
     vim.api.nvim_win_set_cursor(0, { arow, acol })
     vim.cmd('normal! v')
     vim.api.nvim_win_set_cursor(0, { crow, ccol })
+    -- topline (1-based, optional) is Visual Studio's first visible line. The
+    -- selection was made in that view, and nvim's window can be elsewhere:
+    -- note_viewport defers in visual mode, or its update is still waiting.
+    -- The cursor moves above then scrolled nvim's window just to reveal the
+    -- cursor, and the push reported a topline the view never had - a mouse
+    -- selection after a wheel scroll pulled the view back (issue 159).
+    -- note_viewport will not fix it from here (visual: deferred), so the
+    -- window goes where Visual Studio's is before anything is reported.
+    if topline ~= nil and topline > 0 then
+      vim.fn.winrestview({ topline = math.min(topline, vim.fn.line('$')) })
+      vs_top = vim.fn.line('w0')
+      quiet_top = false
+    end
     push()
   end,
 
@@ -982,10 +1005,14 @@ _G.vsneo = {
   -- inside this call report none. The CursorMoved echo itself must keep
   -- flowing: CursorSynchronizer's buffer-switch settle window ends early on it.
   set_cursor = function(row, col)
+    local before = vim.fn.line('w0')
     scroll_silent = true
     local ok, err = pcall(vim.api.nvim_win_set_cursor, 0, { row, col })
     scroll_silent = false
     if not ok then error(err, 0) end
+    -- The pushes this move causes fire after the call returns (over RPC),
+    -- so the flag above does not cover them: see quiet_top.
+    if vim.fn.line('w0') ~= before then quiet_top = true end
     -- Visual Studio's own move; the note_viewport behind it must not read
     -- the scroll as nvim's.
     vs_top = vim.fn.line('w0')
@@ -996,7 +1023,9 @@ _G.vsneo = {
   -- contains its own cursor, so a topline that would hide the cursor is
   -- refused - and H/M/L then aimed at wherever you scrolled FROM.
   --
-  -- The fix is Vim's own rule: the cursor never leaves the window. When the
+  -- By default such a scroll moves nothing here (see 'away' below). With
+  -- vim.g.vsneo_wheel_moves_cursor it is Vim's own rule: the cursor never
+  -- leaves the window. When the
   -- caret is scrolled off screen the cursor is clamped to the window edge
   -- nearest the caret (and rejoined with the caret the moment it is visible
   -- again). The push carrying that clamp is flagged synthetic, so Visual
@@ -1045,6 +1074,7 @@ _G.vsneo = {
       vim.fn.winrestview({ topline = before })
     end
     vs_top = vim.fn.line('w0')
+    quiet_top = false
   end,
 
   --
@@ -1057,7 +1087,8 @@ _G.vsneo = {
   -- the cursor and window back to where they were before those keys. Returns
   -- false when dropped for that reason, so the extension re-sends from fresh
   -- state; 'deferred' when the mode forbids moving the window (below), so it
-  -- re-sends once the mode ends; true otherwise.
+  -- re-sends once the mode ends; 'away' when the caret is off screen and the
+  -- window stays with it (the default, below); true otherwise.
   note_viewport = function(topline, height, caretline, caretcol, caret_visible, known_line, known_col, known_top)
     if known_line ~= nil and known_line > 0 then
       local now = vim.api.nvim_win_get_cursor(0)
@@ -1075,6 +1106,20 @@ _G.vsneo = {
       -- wheel scroll in R left nvim's window behind for good - H/M/L and the
       -- next scroll report worked from the old one.
       return 'deferred'
+    end
+
+    -- The view scrolled away from the caret (the wheel, the scroll bar). By
+    -- default nothing moves here: nvim's cursor stays on the caret and its
+    -- window around it, so the next key acts from the caret and Visual
+    -- Studio's view comes back to it (issue 159: clamped into the view, the
+    -- cursor left the caret unseen, and j landed at the edge of whatever
+    -- was on screen). vim.g.vsneo_wheel_moves_cursor = true is Vim's rule
+    -- instead, below: the cursor is clamped into the window, so H/M/L and
+    -- the next motion work on what is on screen. 'away' is not 'deferred':
+    -- the extension re-sends on its own once the caret is visible again.
+    if not caret_visible then
+      local v = vim.g.vsneo_wheel_moves_cursor
+      if not (v == true or v == 1) then return 'away' end
     end
 
     -- The same for the window: zz, zt, zb, <C-e> and <C-y> scroll without
@@ -1144,14 +1189,23 @@ _G.vsneo = {
       -- Vim: flagged synthetic, the caret stayed drawn on a line nvim had
       -- left, and dd deleted nvim's line, not the one under the caret.
       synthetic_cursor = not caret_visible or row == caretline
-      vim.api.nvim_win_set_cursor(0, { row, col })
+      -- No topline in these pushes: the window is not placed until
+      -- winrestview below. A cursor moved further than a window makes nvim
+      -- centre on it first, and that centred topline, reported, pulled
+      -- Visual Studio's view back half a screen after a long wheel scroll
+      -- (issue 159) - the real one, reported after, was dropped as an echo.
+      scroll_silent = true
+      local moved, err = pcall(vim.api.nvim_win_set_cursor, 0, { row, col })
       -- CursorMoved fired inside the call has already consumed the latch;
       -- deferred, it has not - push now and the late push dedupes against it.
-      if synthetic_cursor then push() end
+      if moved and synthetic_cursor then push() end
+      scroll_silent = false
+      if not moved then error(err, 0) end
     end
 
     vim.fn.winrestview({ topline = topline })
     vs_top = vim.fn.line('w0')
+    quiet_top = false
     return true
   end,
 
@@ -6234,4 +6288,4 @@ end)()
 
 -- The extension checks this after nvim_exec_lua: bump it together with
 -- Nvim/NvimProtocol.cs when the rpcnotify/rpcrequest contract changes.
-return 5
+return 6

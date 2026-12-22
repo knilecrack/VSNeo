@@ -370,7 +370,9 @@ keyboard focus and drew no caret, intermittently. `HidePopup` therefore
 refocuses the editor the picker opened over (Escape) or the document a
 pick opened (`FocusEditor`, deferred to Input priority so Visual
 Studio's own activation handling cannot undo it); a click into another
-window closes the picker without stealing focus back. Into the page,
+Visual Studio window closes the picker without stealing focus back.
+Alt+Tab to another program closes it too, and that does refocus the
+editor: coming back, Visual Studio restores no focus itself. Into the page,
 WPF's `webView.Focus()` is a no-op while WPF still believes the control
 holds focus (Win32 focus left through the WebView2 child HWND, which
 WPF does not track), so `FocusPage` clears first. The page keeps its

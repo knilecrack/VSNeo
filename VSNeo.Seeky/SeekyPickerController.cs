@@ -297,7 +297,7 @@ internal static partial class SeekyPickerController
         w.MessageReceived += OnMessageReceived;
         w.CloseRequested += restoreEditorFocus =>
         {
-            SeekyLog.Info($"CloseRequested ({(restoreEditorFocus ? "Escape" : "focus lost")}) — hiding window");
+            SeekyLog.Info($"CloseRequested ({(restoreEditorFocus ? "dismissed" : "focus moved inside Visual Studio")}) — hiding window");
             HidePopup(restoreEditorFocus);
         };
         window = w;

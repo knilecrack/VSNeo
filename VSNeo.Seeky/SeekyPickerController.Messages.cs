@@ -86,6 +86,10 @@ internal static partial class SeekyPickerController
                     HandleQuickfix(doc.RootElement);
                     break;
 
+                case "bookmarks":
+                    HandleBookmarks(doc.RootElement);
+                    break;
+
                 case "pick":
                 {
                     string? pickMode = GetString(doc.RootElement, "mode");

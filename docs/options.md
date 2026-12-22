@@ -542,7 +542,8 @@ Inside the picker:
 | `Ctrl+D` | Grep rows: definitions only |
 | `Ctrl+F` | Grep inside the selected file or folder |
 | `Enter` / `Ctrl+V` / `Ctrl+X` | Open the pick / in a new vertical tab group (`:vsp`) / in a split (`:sp`). Picks land in normal mode. `Ctrl+V` takes the paste chord; `Shift+Insert` still pastes |
-| `Ctrl+Space` | Mark the selected row for quickfix export. Marked rows show `+`; toggling moves to the next result. With no marked rows, every listed result is exported |
+| `Ctrl+Space` | Mark the selected row for quickfix or bookmark export. Marked rows show `+`; toggling moves to the next result. With no marked rows, quickfix exports every listed result and bookmarks take the selected row |
+| `Ctrl+B` | Add Visual Studio bookmarks at the marked rows (or the selected one). The picker stays open and says what was added; see [Bookmarks](#bookmarks) |
 | `Ctrl+Q` | Replace nvim's quickfix list with the marked rows (or all listed results), close, and jump to the first; walk the rest with `:cnext` / `:cprev` (nvim's `]q` / `[q`) |
 | `Ctrl+Shift+Q` | Export into a new quickfix list instead, preserving the current list in quickfix history |
 | `Alt+Q` | Append to the current quickfix list and close without moving the editor |
@@ -575,6 +576,22 @@ For batch edits, `:cdo {cmd}` runs a command at every quickfix entry and
 ```vim
 :cfdo %s/OldName/NewName/ge
 ```
+
+### Bookmarks
+
+Quickfix is for triage: a list you walk once and replace with the next search.
+`Ctrl+B` is for locations you want to keep. It adds ordinary Visual Studio
+bookmarks, the ones `Edit.ToggleBookmark` makes: they show in the margin and in
+View > Bookmark Window, are walked with `Edit.NextBookmark` /
+`Edit.PreviousBookmark`, and are saved with the solution.
+
+- Mark rows with `Ctrl+Space`, then `Ctrl+B`. With nothing marked, the selected
+  row is bookmarked. Unlike quickfix, it never takes every listed result.
+- One export adds at most 25 bookmarks; the status line says how many were left
+  out. A line that already has a bookmark is skipped, so repeating an export
+  adds nothing twice.
+- Files that are not open are bookmarked without being opened.
+- It does not need nvim, and it does not touch the quickfix list.
 
 Review and narrow the list before batch edits, preferably on a clean
 source-control tree. Every matching file is switched through Visual Studio;

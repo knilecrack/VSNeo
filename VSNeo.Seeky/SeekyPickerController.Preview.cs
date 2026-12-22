@@ -312,4 +312,48 @@ internal static partial class SeekyPickerController
             }
         }
     }
+
+    /// <summary>
+    /// Exports rows as Visual Studio bookmarks: saved, curated locations, next to quickfix's
+    /// throwaway triage lists rather than instead of them. Needs no nvim. The picker stays
+    /// open - nothing is jumped to - and its status line says what was added. UI thread (a
+    /// page message).
+    /// </summary>
+    private static void HandleBookmarks(JsonElement message)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (!message.TryGetProperty("items", out JsonElement rows) || rows.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        var wanted = new List<SeekyBookmarkExport.Target>();
+        foreach (JsonElement row in rows.EnumerateArray())
+        {
+            string? path = GetString(row, "path");
+            if (path is null || (workspaceDir is null && !Path.IsPathRooted(path)))
+            {
+                continue;
+            }
+
+            wanted.Add(new SeekyBookmarkExport.Target(
+                workspaceDir is null ? path : Path.Combine(workspaceDir, path),
+                GetInt(row, "line") ?? 1,
+                GetString(row, "text") ?? string.Empty));
+        }
+
+        List<SeekyBookmarkExport.Target> targets = SeekyBookmarkExport.Select(wanted, out int overCap);
+        try
+        {
+            int added = SeekyBookmarks.Add(targets, out int alreadyThere, out int failed);
+            SeekyLog.Info($"Bookmarks: {added} added, {alreadyThere} already there, {failed} failed, "
+                + $"{overCap} over the cap ({GetString(message, "title")})");
+            PostStatus(SeekyBookmarkExport.Describe(added, alreadyThere, failed, overCap));
+        }
+        catch (Exception ex)
+        {
+            SeekyLog.Error("Bookmark export failed", ex);
+            PostStatus("bookmarks failed: " + ex.Message);
+        }
+    }
 }

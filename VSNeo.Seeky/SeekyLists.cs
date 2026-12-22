@@ -1,6 +1,6 @@
 // Seeky picker embedded in NeoVS — the list pickers only VSNeo can feed (Telescope's buffers,
-// oldfiles, marks, registers, diagnostics, keymaps, command_history, search_history, and
-// Visual Studio commands). Not in upstream SeekyVS: it cannot reach nvim or this command catalog.
+// oldfiles, marks, registers, diagnostics, keymaps, command_history, search_history, the
+// quickfix list, breakpoints, and Visual Studio commands). Not in upstream SeekyVS: it cannot reach nvim or this command catalog.
 
 
 using System;
@@ -17,17 +17,17 @@ namespace VSNeo.Seeky;
 /// Enter does with the ones that are not files.
 /// </summary>
 /// <remarks>
-/// Visual Studio sources (buffers, diagnostics, vscommands) are read on the UI thread when the
+/// Visual Studio sources (buffers, diagnostics, breakpoints, vscommands) are read on the UI thread when the
 /// picker is shown; nvim sources are one <c>vsneo.seeky_source</c> round trip on the first search.
 /// Either way the list is fixed for the show and filtered per keystroke.
 /// </remarks>
 internal static class SeekyLists
 {
     /// <summary>Modes whose rows are files: Enter opens them. The rest run host or nvim actions.</summary>
-    private static readonly HashSet<string> FileModes = new() { "buffers", "oldfiles", "diagnostics" };
+    private static readonly HashSet<string> FileModes = new() { "buffers", "oldfiles", "diagnostics", "breakpoints" };
 
     private static readonly HashSet<string> NvimModes =
-        new() { "marks", "registers", "keymaps", "command_history", "search_history" };
+        new() { "marks", "registers", "keymaps", "command_history", "search_history", "quickfix" };
 
     private static readonly HashSet<string> HostModes = new() { "vscommands" };
 
@@ -123,6 +123,50 @@ internal static class SeekyLists
         return rows.OrderBy(r => r.Severity).Select(r => r.Row).ToList();
     }
 
+    /// <summary>
+    /// Every breakpoint that sits on a file line, in the debugger's own order; a disabled one
+    /// says so. Function and data breakpoints have no line to show and are left out. UI thread
+    /// only.
+    /// </summary>
+    internal static List<Row> CaptureBreakpoints(Func<string, string> relative)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var rows = new List<Row>();
+        try
+        {
+            if (Package.GetGlobalService(typeof(EnvDTE.DTE)) is not EnvDTE.DTE dte)
+            {
+                return rows;
+            }
+
+            foreach (EnvDTE.Breakpoint breakpoint in dte.Debugger.Breakpoints)
+            {
+                string file = breakpoint.File;
+                if (string.IsNullOrEmpty(file) || breakpoint.FileLine <= 0)
+                {
+                    continue;
+                }
+
+                string path = relative(file);
+                string detail = breakpoint.FunctionName ?? string.Empty;
+                if (!string.IsNullOrEmpty(breakpoint.Condition))
+                {
+                    detail += (detail.Length > 0 ? "  " : string.Empty) + "when " + breakpoint.Condition;
+                }
+
+                rows.Add(new Row(
+                    $"{path}:{breakpoint.FileLine}", breakpoint.Enabled ? string.Empty : "disabled", detail,
+                    path, breakpoint.FileLine, breakpoint.FileColumn));
+            }
+        }
+        catch (Exception ex)
+        {
+            SeekyLog.Error("Listing the breakpoints failed", ex);
+        }
+
+        return rows;
+    }
+
     /// <summary>Visual Studio commands from the host's immutable catalog. UI thread only.</summary>
     internal static List<Row> CaptureVsCommands()
     {
@@ -194,9 +238,15 @@ internal static class SeekyLists
             string text = Str(row, "text") ?? string.Empty;
             string? relativePath = string.IsNullOrEmpty(path) ? null : relative(path!.Replace('/', Path.DirectorySeparatorChar));
 
-            // Marks show where they point; the line's text rides in the preview's highlight.
-            string detail = mode == "marks" && relativePath is not null ? $"{relativePath}:{line}  {text}" : text;
+            // Marks and quickfix entries show where they point; the line's text rides in the
+            // preview's highlight.
+            string detail = mode is "marks" or "quickfix" && relativePath is not null ? $"{relativePath}:{line}  {text}" : text;
             rows.Add(new Row(name, kind, detail, relativePath, line, Int(row, "col"), Str(row, "preview")));
+        }
+
+        if (rows.Count == 0 && mode == "quickfix")
+        {
+            status("the quickfix list is empty");
         }
 
         return rows;
@@ -258,7 +308,8 @@ internal static class SeekyLists
     /// <summary>
     /// Enter on an actionable row. Visual Studio commands run through the host directly; nvim
     /// rows are keys typed into nvim, so they behave exactly as typing them would: ` for a mark,
-    /// "xp for a register, the keys of a mapping, the command or the search run again.
+    /// "xp for a register, the keys of a mapping, the command or the search run again. A
+    /// quickfix entry is :cc, so :cnext carries on from it.
     /// Normal mode first for nvim actions. UI thread (a page message).
     /// </summary>
     internal static void Pick(string mode, string name)
@@ -277,6 +328,20 @@ internal static class SeekyLists
         }
         if (!host.NvimReady)
         {
+            return;
+        }
+
+        if (mode == "quickfix")
+        {
+            // Not typed keys: the command line would flash. Visual Studio follows the buffer
+            // switch, as it does for :cnext.
+            if (int.TryParse(name, out int entry) && entry > 0)
+            {
+                SeekyLog.Info($"Pick ({mode}): entry {entry}");
+                host.EnsureNormalMode();
+                _ = host.RequestAsync("nvim_command", "cc " + entry);
+            }
+
             return;
         }
 

@@ -922,6 +922,17 @@ _G.vsneo = {
           out[#out + 1] = { name = entry, text = '' }
         end
       end
+    elseif mode == 'quickfix' then
+      -- The current list, in its own order. name is the entry's number, which
+      -- is what Enter hands to :cc; entries with no place to go are left out
+      -- but keep their numbers.
+      for i, e in ipairs(vim.fn.getqflist()) do
+        if e.valid == 1 and e.bufnr > 0 then
+          out[#out + 1] = { name = tostring(i), line = e.lnum, col = e.col,
+            path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(e.bufnr), ':p'),
+            text = vim.trim(e.text or '') }
+        end
+      end
     end
     return out
   end,
@@ -2659,7 +2670,7 @@ end, { desc = 'VSNeo: show extension, Neovim and session diagnostics' })
 -- 'resume' reopens the last picker exactly as it was left.
 local SEEKY_MODES = { 'files', 'grep', 'lines', 'symbols', 'outline', 'git', 'mixed', 'resume',
   'buffers', 'oldfiles', 'marks', 'registers', 'diagnostics', 'keymaps', 'command_history',
-  'search_history', 'vscommands' }
+  'search_history', 'vscommands', 'quickfix', 'breakpoints' }
 vim.api.nvim_create_user_command('Seeky', function(opts)
   local mode, query = opts.args:match('^(%S*)%s*(.*)$')
   if mode == '' then mode = 'files' end
@@ -2679,7 +2690,7 @@ end, {
   nargs = '*',
   range = true,
   desc = 'VSNeo: Seeky picker (files, grep, lines, symbols, outline, git, mixed, resume, buffers, '
-    .. 'oldfiles, marks, registers, diagnostics, keymaps, command_history, search_history)',
+    .. 'oldfiles, marks, registers, diagnostics, keymaps, command_history, search_history, quickfix, breakpoints)',
   complete = function(lead, line)
     -- Only the first argument is a mode; the rest is free text.
     if line:match('^%S*Seeky%s+%S+%s') then return {} end
@@ -3072,6 +3083,8 @@ for _, m in ipairs({
   { '<leader>sk', 'keymaps', 'keymaps' },
   { '<leader>s:', 'command_history', 'command history' },
   { '<leader>s?', 'search_history', 'search history' },
+  { '<leader>sq', 'quickfix', 'the quickfix list' },
+  { '<leader>sB', 'breakpoints', 'breakpoints' },
 }) do
   local lhs, mode, what, word = m[1], m[2], m[3], m[4]
   if vim.fn.mapcheck(lhs, 'n') == '' then

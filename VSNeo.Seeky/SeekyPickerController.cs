@@ -188,6 +188,7 @@ internal static partial class SeekyPickerController
         {
             "buffers" => SeekyLists.CaptureBuffers(RelativeToWorkspace),
             "diagnostics" => SeekyLists.CaptureDiagnostics(RelativeToWorkspace),
+            "breakpoints" => SeekyLists.CaptureBreakpoints(RelativeToWorkspace),
             "vscommands" => SeekyLists.CaptureVsCommands(),
             _ => null,
         };

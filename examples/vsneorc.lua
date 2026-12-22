@@ -33,6 +33,10 @@ vim.g.mapleader = ' '
 -- Smooth scrolling for <C-d>/<C-u>/<C-f>/<C-b>, zz/zt/zb, G, n... (Neovide's names).
 -- vim.g.vsneo_scroll_animation_length = 0.3      -- 0 = instant
 -- vim.g.vsneo_scroll_animation_far_lines = 1     -- past a screen, animate only the last N lines
+-- After the wheel scrolls the caret off screen, a key acts from the caret and
+-- the view returns to it. true = Vim's rule: the cursor follows the view, so
+-- H/M/L, zz and the next motion work on what is on screen.
+-- vim.g.vsneo_wheel_moves_cursor = true
 -- Jump beacon: a fading bar at the cursor after a jump of >= min_jump lines, and on focus.
 -- vim.g.vsneo_beacon = true
 -- vim.g.vsneo_beacon_min_jump = 10

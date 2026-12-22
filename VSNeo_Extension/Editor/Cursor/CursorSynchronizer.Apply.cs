@@ -188,8 +188,19 @@ internal sealed partial class CursorSynchronizer
         // application, same as the move into insert.
         Volatile.Write(ref _applyOnceInInsert, 1);
 
-        ApplyPending(measure: false);
+        _afterEdit = true;
+        try
+        {
+            ApplyPending(measure: false);
+        }
+        finally
+        {
+            _afterEdit = false;
+        }
     }
+
+    // UI thread: set while ReapplyAfterEdit's apply runs.
+    private bool _afterEdit;
 
     private void ApplyPending(bool measure = true)
     {
@@ -347,7 +358,18 @@ internal sealed partial class CursorSynchronizer
             _lastAppliedLine = toLine;
             if (view.Caret.Position.BufferPosition != target)
             {
+                bool wasAway = IsOffScreen(view, view.Caret.Position.BufferPosition);
                 view.Caret.MoveTo(target);
+
+                // The view had been scrolled away from the caret, and a key
+                // moved it: back to the window nvim kept around its cursor,
+                // the last one the caret was seen in. EnsureVisible alone put
+                // the caret on the nearest edge of wherever the wheel went.
+                // No edge step then: the view is not at an edge of anything.
+                if (wasAway && ViewportSynchronizer.Instance?.ReturnToNvimWindow(view, toLine) == true)
+                {
+                    fromLine = -1;
+                }
 
                 // Not while a smooth scroll is under way: it is headed for
                 // nvim's window, which always contains nvim's cursor, and
@@ -357,6 +379,16 @@ internal sealed partial class CursorSynchronizer
                 // it runs either way; EnsureVisible only at rest.
                 if ((fromLine < 0 || !KeepScrollPadding(view, fromLine, toLine))
                     && !SmoothScroller.IsAnimating(view))
+                {
+                    view.Caret.EnsureVisible();
+                }
+            }
+            else if (_afterEdit && IsOffScreen(view, target))
+            {
+                // An edit that left the cursor where it was (x, r, .) with
+                // the view scrolled away: come back, or it happens unseen.
+                ViewportSynchronizer.Instance?.ReturnToNvimWindow(view, toLine);
+                if (!SmoothScroller.IsAnimating(view))
                 {
                     view.Caret.EnsureVisible();
                 }
@@ -513,6 +545,34 @@ internal sealed partial class CursorSynchronizer
         _samples = 0;
         _totalMs = 0;
         _maxMs = 0;
+    }
+
+    /// <summary>
+    /// No laid-out line holds the position: scrolled out of the view. False
+    /// when the layout cannot say - mid-layout, or right after an edit, when
+    /// the lines are still on the older snapshot and the lookup throws (this
+    /// runs from the mirror's drain). UI thread.
+    /// </summary>
+    internal static bool IsOffScreen(IWpfTextView view, Microsoft.VisualStudio.Text.SnapshotPoint point)
+    {
+        if (view.IsClosed || view.InLayout)
+        {
+            return false;
+        }
+
+        try
+        {
+            var lines = view.TextViewLines;
+            if (lines == null || lines.Count == 0 || lines.FormattedSpan.Snapshot != point.Snapshot)
+            {
+                return false;
+            }
+
+            var line = lines.GetTextViewLineContainingBufferPosition(point);
+            return line == null || line.VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.Hidden;
+        }
+        catch (InvalidOperationException) { return false; }
+        catch (ArgumentException) { return false; }
     }
 
     /// <summary>

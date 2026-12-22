@@ -168,6 +168,44 @@ internal sealed partial class ViewportSynchronizer
     }
 
     /// <summary>
+    /// A key moved (or edited at) a caret the view had been scrolled away
+    /// from: scroll back to nvim's window, the last one the caret was seen
+    /// in, when it holds <paramref name="toLine"/>. False - and the caller's
+    /// EnsureVisible decides - when it does not (a stale report, or a jump
+    /// whose own scroll report already ran), or a scroll is under way.
+    /// Instant: the caller runs EnsureVisible right after, which a glide
+    /// would skip (CodeLens: the view holds fewer rows than nvim's window).
+    /// Counted as sent, like ApplyScroll's: nvim already has this topline.
+    /// Rows from the viewport, folds ignored - only a plausibility check.
+    /// UI thread.
+    /// </summary>
+    internal bool ReturnToNvimWindow(IWpfTextView view, int toLine)
+    {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        if (state == null || !ReferenceEquals(view, _view) || view.IsClosed || view.InLayout
+            || SmoothScroller.IsAnimating(view)
+            || !CursorSynchronizer.IsOffScreen(view, view.Caret.Position.BufferPosition))
+        {
+            return false;
+        }
+
+        int top = state.TopLine;
+        var snapshot = view.TextSnapshot;
+        if (top < 0 || top >= snapshot.LineCount || toLine < top || toLine >= top + HeightInRows(view))
+        {
+            return false;
+        }
+
+        Infrastructure.Log.Key("viewport: returning to nvim's window, top " + top + ", caret line " + toLine);
+        Volatile.Write(ref _captureStale, 1);
+        _sentTop = top;
+        view.DisplayTextLineContainingBufferPosition(
+            snapshot.GetLineFromLineNumber(top).Start, 0.0, ViewRelativePosition.Top);
+        return true;
+    }
+
+    /// <summary>
     /// A move to the bottom edge leaves the first line cut off, and the
     /// layout capture reads that partial line as the topline: sent through
     /// note_viewport, it put nvim's cursor one row outside its window, which

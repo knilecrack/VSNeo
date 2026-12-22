@@ -188,8 +188,19 @@ internal sealed partial class CursorSynchronizer
         // application, same as the move into insert.
         Volatile.Write(ref _applyOnceInInsert, 1);
 
-        ApplyPending(measure: false);
+        _afterEdit = true;
+        try
+        {
+            ApplyPending(measure: false);
+        }
+        finally
+        {
+            _afterEdit = false;
+        }
     }
+
+    // UI thread: set while ReapplyAfterEdit's apply runs.
+    private bool _afterEdit;
 
     private void ApplyPending(bool measure = true)
     {
@@ -352,10 +363,10 @@ internal sealed partial class CursorSynchronizer
 
                 // The view had been scrolled away from the caret, and a key
                 // moved it: back to the window nvim kept around its cursor,
-                // which is the view as it was left. EnsureVisible alone put
+                // the last one the caret was seen in. EnsureVisible alone put
                 // the caret on the nearest edge of wherever the wheel went.
                 // No edge step then: the view is not at an edge of anything.
-                if (wasAway && ReturnToNvimWindow(view, toLine))
+                if (wasAway && ViewportSynchronizer.Instance?.ReturnToNvimWindow(view, toLine) == true)
                 {
                     fromLine = -1;
                 }
@@ -368,6 +379,16 @@ internal sealed partial class CursorSynchronizer
                 // it runs either way; EnsureVisible only at rest.
                 if ((fromLine < 0 || !KeepScrollPadding(view, fromLine, toLine))
                     && !SmoothScroller.IsAnimating(view))
+                {
+                    view.Caret.EnsureVisible();
+                }
+            }
+            else if (_afterEdit && IsOffScreen(view, target))
+            {
+                // An edit that left the cursor where it was (x, r, .) with
+                // the view scrolled away: come back, or it happens unseen.
+                ViewportSynchronizer.Instance?.ReturnToNvimWindow(view, toLine);
+                if (!SmoothScroller.IsAnimating(view))
                 {
                     view.Caret.EnsureVisible();
                 }
@@ -526,50 +547,32 @@ internal sealed partial class CursorSynchronizer
         _maxMs = 0;
     }
 
-    /// <summary>No laid-out line holds the position: scrolled out of the view. UI thread.</summary>
-    private static bool IsOffScreen(IWpfTextView view, Microsoft.VisualStudio.Text.SnapshotPoint point)
-    {
-        var lines = view.TextViewLines;
-        if (lines == null || lines.Count == 0)
-        {
-            return false;
-        }
-
-        var line = lines.GetTextViewLineContainingBufferPosition(point);
-        return line == null || line.VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.Hidden;
-    }
-
     /// <summary>
-    /// Scrolls the view to nvim's topline when that window holds the line
-    /// the caret just moved to; otherwise leaves it to EnsureVisible (the
-    /// report is stale, or a jump whose own scroll report already ran).
-    /// Row count from the viewport, folds ignored: only a plausibility
-    /// check. UI thread.
+    /// No laid-out line holds the position: scrolled out of the view. False
+    /// when the layout cannot say - mid-layout, or right after an edit, when
+    /// the lines are still on the older snapshot and the lookup throws (this
+    /// runs from the mirror's drain). UI thread.
     /// </summary>
-    private static bool ReturnToNvimWindow(IWpfTextView view, int toLine)
+    internal static bool IsOffScreen(IWpfTextView view, Microsoft.VisualStudio.Text.SnapshotPoint point)
     {
-        var state = VSNeo_ExtensionPackage.Session?.State;
-        if (state == null || SmoothScroller.IsAnimating(view) || !IsOffScreen(view, view.Caret.Position.BufferPosition))
+        if (view.IsClosed || view.InLayout)
         {
             return false;
         }
 
-        int top = state.TopLine;
-        double lineHeight = view.LineHeight;
-        int rows = lineHeight > 0.5 ? (int)(view.ViewportHeight / lineHeight) : 0;
-        var snapshot = view.TextSnapshot;
-        if (top < 0 || top >= snapshot.LineCount || toLine < top || toLine >= top + rows)
+        try
         {
-            return false;
-        }
+            var lines = view.TextViewLines;
+            if (lines == null || lines.Count == 0 || lines.FormattedSpan.Snapshot != point.Snapshot)
+            {
+                return false;
+            }
 
-        if (!SmoothScroller.For(view).ScrollTo(top))
-        {
-            view.DisplayTextLineContainingBufferPosition(
-                snapshot.GetLineFromLineNumber(top).Start, 0.0, ViewRelativePosition.Top);
+            var line = lines.GetTextViewLineContainingBufferPosition(point);
+            return line == null || line.VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.Hidden;
         }
-
-        return true;
+        catch (InvalidOperationException) { return false; }
+        catch (ArgumentException) { return false; }
     }
 
     /// <summary>

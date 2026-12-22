@@ -278,5 +278,32 @@ lua('vsneo.note_viewport(29, vim.api.nvim_win_get_height(0), 30, 0, true)')
 child_eq(lua('return vim.api.nvim_win_get_cursor(0)[1]'), 30, 'insert mode: no padding move')
 req('nvim_input', '<Esc>')
 
+-- A caret Visual Studio moved outside nvim's window (a click in a view
+-- scrolled away, a debugger step): nvim scrolls to reveal its cursor, and
+-- over RPC the pushes of that move fire after set_cursor has returned. None
+-- may report that transitional topline - only the one Visual Studio sends
+-- after, and nvim's own once a key is typed (issue 159).
+lua([[
+  vim.wo.scrolloff = 0
+  vim.api.nvim_win_set_cursor(0, { 5, 0 })
+  vsneo.note_viewport(1, vim.api.nvim_win_get_height(0), 5, 0, true)
+  _G.tops = {}
+  vim.rpcnotify = function(_, method, _, _, _, w0)
+    if method == 'vsneo_state' then _G.tops[#_G.tops + 1] = w0 end
+  end
+]])
+lua('vim.wait(40)')
+lua('_G.tops = {}')
+req('nvim_exec_lua', 'vsneo.set_cursor(90, 0)', {})
+lua('vim.wait(40)')
+child_eq(lua('return vim.api.nvim_win_get_cursor(0)[1]'), 90, 'test setup: set_cursor should move the cursor')
+child_eq(lua('for _, w in ipairs(_G.tops) do if w ~= -1 then return w end end return -1'), -1,
+  'set_cursor must not report the topline nvim scrolled to on its own')
+lua('_G.tops = {}')
+lua('vsneo.note_viewport(80, vim.api.nvim_win_get_height(0), 90, 0, true)')
+req('nvim_input', '<C-e>')
+lua('vim.wait(40)')
+child_eq(lua('return _G.tops[#_G.tops]'), 80, 'after note_viewport and a key, nvim reports its topline again')
+
 vim.fn.jobstop(chan)
 print('viewport_tests: ALL OK')

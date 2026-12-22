@@ -440,7 +440,7 @@ local function push()
   -- col is already a 0-based byte offset, which is what ColumnMapper wants.
   -- line('w0') is the first visible line: zz, zt, zb and <C-e> move only
   -- this and never the cursor, so without it they are invisible.
-  local w0 = scroll_silent and -1 or (vim.fn.line('w0') - 1)
+  local w0 = (scroll_silent or quiet_top) and -1 or (vim.fn.line('w0') - 1)
   vim.rpcnotify(chan, 'vsneo_state',
     m, pos[1] - 1, pos[2], w0, aline, acol, to_eol, syn)
 end
@@ -514,7 +514,8 @@ end
 -- processed; the extension drops a push that changes nothing, so the
 -- normal case costs one notification per Escape.
 local esc_key = vim.api.nvim_replace_termcodes('<Esc>', true, false, true)
-vim.on_key(function(key)
+vim.on_key(function(key, typed)
+  if typed ~= nil and typed ~= '' then quiet_top = false end   -- see quiet_top
   if key == esc_key then vim.schedule(push) end
 end, vim.api.nvim_create_namespace('vsneo_esc_push'))
 

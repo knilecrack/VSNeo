@@ -172,8 +172,13 @@ Shift+wheel and a "one screen per notch" wheel setting stay Visual Studio's.
 Scroll the view with the wheel or the scroll bar until the caret is off
 screen, then press a key. By default the caret has not moved: with it on
 line 33, `j` goes to line 34 and the view scrolls back there, and `H`/`M`/`L`,
-`zz` and `<C-d>` likewise act on the window the caret was left in. A click in
-the new view moves the caret there, as always.
+`zz` and `<C-d>` likewise act on the last window the caret was seen in (the
+caret on its top or bottom row, where it scrolled out). An edit at the caret
+(`x`, `r`, `.`) brings the view back too; a key that neither moves nor edits
+(`zt` with the caret already on the top row) does not. A click in the new
+view moves the caret there, as always. With `'scrolloff'` set, slow wheel
+notches still push the caret along inside the padding, as before: it is left
+behind only once it is off screen, by a fast flick or the scroll bar.
 
 `vim.g.vsneo_wheel_moves_cursor = true` is Vim's own rule instead (the cursor
 never leaves the window): nvim's cursor follows the view to its nearest edge,

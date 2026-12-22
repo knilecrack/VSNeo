@@ -225,6 +225,7 @@ _G.vsneo = {
     if topline ~= nil and topline > 0 then
       vim.fn.winrestview({ topline = math.min(topline, vim.fn.line('$')) })
       vs_top = vim.fn.line('w0')
+      quiet_top = false
     end
     push()
   end,
@@ -244,10 +245,14 @@ _G.vsneo = {
   -- inside this call report none. The CursorMoved echo itself must keep
   -- flowing: CursorSynchronizer's buffer-switch settle window ends early on it.
   set_cursor = function(row, col)
+    local before = vim.fn.line('w0')
     scroll_silent = true
     local ok, err = pcall(vim.api.nvim_win_set_cursor, 0, { row, col })
     scroll_silent = false
     if not ok then error(err, 0) end
+    -- The pushes this move causes fire after the call returns (over RPC),
+    -- so the flag above does not cover them: see quiet_top.
+    if vim.fn.line('w0') ~= before then quiet_top = true end
     -- Visual Studio's own move; the note_viewport behind it must not read
     -- the scroll as nvim's.
     vs_top = vim.fn.line('w0')
@@ -258,7 +263,9 @@ _G.vsneo = {
   -- contains its own cursor, so a topline that would hide the cursor is
   -- refused - and H/M/L then aimed at wherever you scrolled FROM.
   --
-  -- The fix is Vim's own rule: the cursor never leaves the window. When the
+  -- By default such a scroll moves nothing here (see 'away' below). With
+  -- vim.g.vsneo_wheel_moves_cursor it is Vim's own rule: the cursor never
+  -- leaves the window. When the
   -- caret is scrolled off screen the cursor is clamped to the window edge
   -- nearest the caret (and rejoined with the caret the moment it is visible
   -- again). The push carrying that clamp is flagged synthetic, so Visual
@@ -307,6 +314,7 @@ _G.vsneo = {
       vim.fn.winrestview({ topline = before })
     end
     vs_top = vim.fn.line('w0')
+    quiet_top = false
   end,
 
   --
@@ -319,7 +327,8 @@ _G.vsneo = {
   -- the cursor and window back to where they were before those keys. Returns
   -- false when dropped for that reason, so the extension re-sends from fresh
   -- state; 'deferred' when the mode forbids moving the window (below), so it
-  -- re-sends once the mode ends; true otherwise.
+  -- re-sends once the mode ends; 'away' when the caret is off screen and the
+  -- window stays with it (the default, below); true otherwise.
   note_viewport = function(topline, height, caretline, caretcol, caret_visible, known_line, known_col, known_top)
     if known_line ~= nil and known_line > 0 then
       local now = vim.api.nvim_win_get_cursor(0)
@@ -436,6 +445,7 @@ _G.vsneo = {
 
     vim.fn.winrestview({ topline = topline })
     vs_top = vim.fn.line('w0')
+    quiet_top = false
     return true
   end,
 

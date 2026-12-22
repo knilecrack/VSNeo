@@ -558,8 +558,15 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   handled one of two ways (issue 159). By default nothing moves in nvim:
   `note_viewport` answers `'away'`, the cursor stays on the caret with nvim's
   window around it, the next key acts from the caret, and
-  `CursorSynchronizer.ReturnToNvimWindow` scrolls the view back to nvim's
-  topline when that key moves the caret. With
+  `ViewportSynchronizer.ReturnToNvimWindow` scrolls the view back to nvim's
+  topline - the last window the caret was seen in, not the view as it was
+  before the scroll - when that key moves the caret or edits at it. A key
+  that does neither (`zt` with the caret already on the top row) leaves the
+  view away. Visual Studio moving the caret outside nvim's window (a click
+  in the scrolled view, a debugger step) makes `set_cursor` scroll nvim's
+  window, and over RPC the pushes of that move fire after the call returns:
+  they report no topline (`quiet_top`) until Visual Studio places the window
+  or a key is typed - reported, nvim's centred window moved the view. With
   `vim.g.vsneo_wheel_moves_cursor` it is Vim's own rule instead - the cursor
   never leaves the screen: `note_viewport` clamps nvim's cursor into the
   window, flagged synthetic so Visual Studio's caret stays put, and

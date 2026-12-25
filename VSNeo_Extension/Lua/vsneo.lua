@@ -364,17 +364,22 @@ end
 -- Diagnostics into %TEMP%\vsneo.log ("nvim: ..."): for the fold state that
 -- changes only live, never headless. The last keys nvim received ride
 -- along, since a key is the usual reason a fold opened or closed.
-local diag_keys = {}
-vim.on_key(function(_, typed)
-  local k = typed ~= nil and typed ~= '' and typed or nil
-  if not k then return end
-  diag_keys[#diag_keys + 1] = vim.fn.keytrans(k)
-  if #diag_keys > 12 then table.remove(diag_keys, 1) end
-end)
+-- In a block: the main chunk is at Lua's 200-local limit, and diag_keys
+-- needs no name outside it.
+local diag
+do
+  local diag_keys = {}
+  vim.on_key(function(_, typed)
+    local k = typed ~= nil and typed ~= '' and typed or nil
+    if not k then return end
+    diag_keys[#diag_keys + 1] = vim.fn.keytrans(k)
+    if #diag_keys > 12 then table.remove(diag_keys, 1) end
+  end)
 
-local function diag(msg)
-  pcall(vim.rpcnotify, chan, 'vsneo_log', msg .. '  [mode ' .. vim.api.nvim_get_mode().mode
-    .. ', cursor ' .. vim.fn.line('.') .. ', keys ' .. table.concat(diag_keys, '') .. ']')
+  diag = function(msg)
+    pcall(vim.rpcnotify, chan, 'vsneo_log', msg .. '  [mode ' .. vim.api.nvim_get_mode().mode
+      .. ', cursor ' .. vim.fn.line('.') .. ', keys ' .. table.concat(diag_keys, '') .. ']')
+  end
 end
 
 -- detect_fold_changes walks every agreed region: two Vimscript calls each,

@@ -119,6 +119,7 @@ internal static partial class SeekyPickerController
     private static volatile Tuple<string, List<SeekyLists.Row>>? listCache;
 
     private static int searchGeneration;
+    private static int previewGeneration;
 
     private static CancellationTokenSource? searchCancellation;
 
@@ -157,6 +158,15 @@ internal static partial class SeekyPickerController
         if (mode == "resume" && TryResume())
         {
             return;
+        }
+
+        // A search still running from the previous show (a cold symbol sweep, then Escape)
+        // would post its rows into this one: the page starts most modes empty and sends
+        // nothing until a key is typed. Not for resume, which keeps its list.
+        _ = Interlocked.Increment(ref searchGeneration);
+        if (Interlocked.Exchange(ref searchCancellation, null) is CancellationTokenSource staleSearch)
+        {
+            CancelQuietly(staleSearch); // its owner disposes it
         }
 
         requestedMode = mode switch

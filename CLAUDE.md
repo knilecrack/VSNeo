@@ -386,6 +386,10 @@ switch (manual folds are window-local in nvim and do not survive one); nvim →
 VS is polled, because nvim has no fold-changed event - the companion diffs
 `foldclosed()` against the last agreed state on every state push and reports
 the actual closed set, which FoldSynchronizer reconciles into outlining.
+That walk covers every region only after a z command or the command line
+(seen by `vim.on_key`) and once pushes have been quiet for 200 ms; any
+other push checks just the regions holding the cursor (`fold_check`), which
+took it from 0.5 ms to 0.02 ms per push with 800 regions.
 Line edits shift every fold on both sides (each tracks its own), but the
 companion's agreed boundaries go stale, so its detection is gated on
 `changedtick` and FoldSynchronizer resends the full region set 400 ms after

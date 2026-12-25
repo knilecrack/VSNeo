@@ -156,10 +156,38 @@ local function diag(msg)
     .. ', cursor ' .. vim.fn.line('.') .. ', keys ' .. table.concat(diag_keys, '') .. ']')
 end
 
+-- detect_fold_changes walks every agreed region: two Vimscript calls each,
+-- on every push - several per key - so about 0.5 ms per push with 800
+-- regions (a large C# file). Most pushes cannot have changed anything, so
+-- without a full walk only the regions holding the cursor are checked: a
+-- motion opens folds only there ('foldopen'), and zo/zc/za act there.
+-- Everything else that changes folds - zR/zM and the rest of the z family,
+-- an ex command - comes through a z or the command line, which on_key (with
+-- the Escape push, below) sees - it sees the keys of mappings and :normal
+-- too - and answers with a full walk. Whatever slips past both ('foldclose'
+-- set to all, a plugin's Lua calling vim.cmd.foldclose()) is caught by the
+-- full walk that runs once pushes have been quiet for 200 ms.
+local fold_check = { full = true, timer = nil }
 
-local function detect_fold_changes()
+local function detect_fold_changes(full)
   if #agreed_folds == 0 then return end
   if vim.b.changedtick ~= agreed_tick then return end
+  if not full and not fold_check.full then
+    local cur = vim.fn.line('.')
+    local suspect = false
+    for i = 1, #agreed_folds, 3 do
+      local s, e = agreed_folds[i], agreed_folds[i + 1]
+      if s <= cur and cur <= e then
+        local closed = agreed_folds[i + 2]
+        if vim.fn.foldlevel(s) == 0 or region_state(s, closed) ~= closed then
+          suspect = true
+          break
+        end
+      end
+    end
+    if not suspect then return end
+  end
+  fold_check.full = false
   local actual = {}
   local kept = {}
   local changed = false
@@ -408,7 +436,17 @@ vim.api.nvim_create_autocmd('ModeChanged', {
 })
 
 local function push()
-  detect_fold_changes()
+  detect_fold_changes(false)
+  -- The idle full walk (see fold_check), re-armed by every push.
+  if #agreed_folds > 0 then
+    local timer = fold_check.timer
+    if timer == nil then
+      timer = vim.uv.new_timer()
+      fold_check.timer = timer
+    end
+    timer:stop()
+    timer:start(200, 0, vim.schedule_wrap(function() detect_fold_changes(true) end))
+  end
   if vim.api.nvim_get_mode().mode:sub(1, 1) == 'n' then step_off_shared_line() end
   local ok, pos = pcall(vim.api.nvim_win_get_cursor, 0)
   if not ok then return end
@@ -516,6 +554,10 @@ end
 local esc_key = vim.api.nvim_replace_termcodes('<Esc>', true, false, true)
 vim.on_key(function(key, typed)
   if typed ~= nil and typed ~= '' then quiet_top = false end   -- see quiet_top
+  -- See fold_check: a z command or the command line can change any fold.
+  if key == 'z' or key == ':' or vim.api.nvim_get_mode().mode:sub(1, 1) == 'c' then
+    fold_check.full = true
+  end
   if key == esc_key then vim.schedule(push) end
 end, vim.api.nvim_create_namespace('vsneo_esc_push'))
 

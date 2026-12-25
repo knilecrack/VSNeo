@@ -488,15 +488,18 @@ vim.api.nvim_create_autocmd('CmdlineLeave', {
 -- clears Visual Studio's highlights. The search register is watched the same
 -- way: :let @/ = ... (a "* without moving" mapping) changes the pattern with
 -- no motion either, and the ':' hook was its only rescan.
-local hlsearch_seen, pattern_seen = vim.v.hlsearch, vim.fn.getreg('/')
-vim.on_key(function()
-  schedule_search_scan('hlsearch', 0, function()
-    local hl, pat = vim.v.hlsearch, vim.fn.getreg('/')
-    if hl == hlsearch_seen and pat == pattern_seen then return end
-    hlsearch_seen, pattern_seen = hl, pat
-    send_search_matches(false)
-  end)
-end, vim.api.nvim_create_namespace('vsneo_hlsearch'))
+-- In a block: the main chunk is at Lua's 200-local limit.
+do
+  local hlsearch_seen, pattern_seen = vim.v.hlsearch, vim.fn.getreg('/')
+  vim.on_key(function()
+    schedule_search_scan('hlsearch', 0, function()
+      local hl, pat = vim.v.hlsearch, vim.fn.getreg('/')
+      if hl == hlsearch_seen and pat == pattern_seen then return end
+      hlsearch_seen, pattern_seen = hl, pat
+      send_search_matches(false)
+    end)
+  end, vim.api.nvim_create_namespace('vsneo_hlsearch'))
+end
 
 -- While the search is being typed. CmdlineChanged fires per keystroke, which
 -- CursorMoved does not: incsearch jumps the text cursor but the autocmd stays

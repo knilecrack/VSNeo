@@ -187,6 +187,19 @@ centred by Visual Studio rather than placed by nvim. If it holds up, make
 it the default and delete the two-owner guards - the payoff is the code,
 not the flag.
 
+**Neovim's side, `'followcursor'`.** The key list is a guess at which
+toplines are real scrolls. A Neovim patch (December 2026, proposed
+upstream) removes the guess: the window option `'followcursor'`, on by
+default; with `'nofollowcursor'` moving the cursor never scrolls the window,
+only scroll commands, the mouse, a resize and `winrestview()` do, and the
+cursor may sit outside the window. The companion detects the option
+(`viewport.native`) and, while Visual Studio owns the viewport, turns it off,
+reports every topline Visual Studio did not set itself (`vs_top`), and lets
+`note_viewport` place the window and the cursor exactly instead of
+clamping the cursor or answering `'away'`. Without the option the key list
+stays the fallback. Upstream already lets a `'cursorbind'` cursor sit off
+screen, which is the precedent the patch leans on.
+
 ## Considered and rejected
 
 Kept here so the reasoning is not lost.

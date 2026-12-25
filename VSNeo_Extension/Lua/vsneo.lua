@@ -191,9 +191,29 @@ local quiet_top = false
 -- (startup, :source).
 -- cmd: true from a scroll command's last key until the next key; pushes in
 -- between report the topline even when Visual Studio owns the viewport.
+-- native: this nvim has the window option 'followcursor' (proposed upstream,
+-- see docs/experiments.md). With it, 'nofollowcursor' while Visual Studio
+-- owns the viewport means nvim's window never scrolls by itself: only scroll
+-- commands move it, so every topline change is reported and viewport.cmd's
+-- key list is not needed; note_viewport places the window and the cursor
+-- exactly, the cursor off screen included.
 local viewport = { cmd = false }
+viewport.native = pcall(vim.api.nvim_get_option_info2, 'followcursor', {})
 function viewport.vs_owns()
   return vim.g.vsneo_viewport_owner == 'vs'
+end
+-- Keeps the current window's 'followcursor' in step with the owner flag.
+-- Called on every state push: reading a window option is cheap, and the
+-- flag can change at any :source.
+function viewport.sync_option()
+  if not viewport.native then return end
+  local want = not viewport.vs_owns()
+  if vim.wo.followcursor ~= want then vim.wo.followcursor = want end
+end
+-- Whether this push reports nvim's topline (see push): with 'nofollowcursor'
+-- any change Visual Studio did not make itself (vs_top) is a scroll command.
+function viewport.native_owned()
+  return viewport.native and viewport.vs_owns()
 end
 
 -- The first visible line (1-based) Visual Studio last put nvim's window at
@@ -677,8 +697,21 @@ local function push()
   -- col is already a 0-based byte offset, which is what ColumnMapper wants.
   -- line('w0') is the first visible line: zz, zt, zb and <C-e> move only
   -- this and never the cursor, so without it they are invisible.
-  local w0 = (scroll_silent or quiet_top or (viewport.vs_owns() and not viewport.cmd))
-    and -1 or (vim.fn.line('w0') - 1)
+  viewport.sync_option()
+  local w0 = -1
+  if scroll_silent or quiet_top then
+    w0 = -1
+  elseif viewport.native_owned() then
+    -- 'nofollowcursor': nvim's window moved only for a scroll command. Report
+    -- a topline Visual Studio has not set or heard yet, once.
+    local top = vim.fn.line('w0')
+    if top ~= vs_top then
+      vs_top = top
+      w0 = top - 1
+    end
+  elseif not viewport.vs_owns() or viewport.cmd then
+    w0 = vim.fn.line('w0') - 1
+  end
   vim.rpcnotify(chan, 'vsneo_state',
     m, pos[1] - 1, pos[2], w0, aline, acol, to_eol, syn)
 end
@@ -1162,7 +1195,9 @@ _G.vsneo = {
     -- instead, below: the cursor is clamped into the window, so H/M/L and
     -- the next motion work on what is on screen. 'away' is not 'deferred':
     -- the extension re-sends on its own once the caret is visible again.
-    if not caret_visible then
+    -- With 'nofollowcursor' (viewport.native) nvim's cursor can stay on the
+    -- caret wherever the window is: both are placed exactly, below.
+    if not caret_visible and not viewport.native_owned() then
       local v = vim.g.vsneo_wheel_moves_cursor
       if not (v == true or v == 1) then return 'away' end
     end
@@ -1201,7 +1236,7 @@ _G.vsneo = {
     if k == 'n' then so = math.min(vim.wo.scrolloff, math.floor((height - 1) / 2)) end
 
     local row = caretline
-    if not caret_visible or so > 0 then
+    if (not caret_visible or so > 0) and not viewport.native_owned() then
       -- The window's extent in rows: a closed fold is one row, so
       -- 'topline + height - 1' put the bottom edge short of the truth whenever
       -- a fold was on screen, and the clamp dropped nvim's cursor on a line in

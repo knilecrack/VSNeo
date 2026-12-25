@@ -210,6 +210,12 @@ view, the way vscode-neovim works:
   `vsneo_wheel_moves_cursor` off) and the view comes back to it, centred
   when it is far away.
 - `vim.g.vsneo_edge_jump` has no effect.
+- On a Neovim build with the `'followcursor'` window option (a patch
+  proposed to Neovim, not in a release yet), the companion sets
+  `'nofollowcursor'` while this is on: nvim's window then never scrolls by
+  itself, any change to it is reported, and nvim's cursor stays on the caret
+  wherever the view is, so `H`/`M`/`L` always act on what is on screen.
+  Without the option the key list above is used. Nothing to configure.
 
 Try it if the view jumps or jitters while you scroll (issue 159). Read at
 startup and on `:source`. Feedback is welcome in the issue.

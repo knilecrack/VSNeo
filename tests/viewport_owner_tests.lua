@@ -2,6 +2,9 @@
 -- Pushes carry no topline (w0 == -1) unless the key just processed was a
 -- scroll command (<C-d>, zz, ...); vsneo_scrolloff carries the flag as its
 -- third value; note_viewport's stale-topline guard stands down.
+-- On an nvim with the 'followcursor' option (a proposed patch) the companion
+-- sets 'nofollowcursor' instead and reports every topline change Visual
+-- Studio did not make; that half runs only there.
 
 local t = dofile('tests/helper.lua')
 local h = t.setup({ name = 'C:/test/viewport_owner.lua' })
@@ -32,57 +35,95 @@ local so = t.report(h, 'vsneo_scrolloff')
 t.expect(so ~= nil, 'no vsneo_scrolloff after SourcePost')
 t.eq(so[4], 1, 'vsneo_scrolloff third value should flag Visual Studio as owner')
 
--- a motion, even one that scrolls nvim's window, reports no topline
-t.clear(h)
-vim.api.nvim_win_set_cursor(0, { 1, 0 })
-keys('G')
-t.expect(vim.fn.line('w0') > 1, 'G should have scrolled nvim\'s window')
-t.eq(pushed_w0(), -1, 'owner vs: G reports no topline')
+local native = pcall(vim.api.nvim_get_option_info2, 'followcursor', {})
+if native then
+  -- the owner flag turns the option off in the window, the next push
+  pushed_w0()
+  t.eq(vim.wo.followcursor, false, 'native: owner vs sets nofollowcursor')
 
-t.clear(h)
-keys('gg')
-keys('j')
-t.eq(pushed_w0(), -1, 'owner vs: j reports no topline')
-
--- scroll commands do report it
-for _, k in ipairs({ '<C-d>', '<C-e>', 'zz', 'zt', 'zb', 'z<CR>', '5<C-e>' }) do
+  -- motions leave nvim's window alone and report nothing
   t.clear(h)
-  vim.api.nvim_win_set_cursor(0, { 40, 0 })
-  keys(k)
-  t.eq(pushed_w0(), vim.fn.line('w0') - 1, 'owner vs: ' .. k .. ' reports the topline')
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.fn.winrestview({ topline = 1 })
+  pushed_w0()
+  keys('G')
+  t.eq(vim.fn.line('w0'), 1, 'native: G leaves the window where it was')
+  t.eq(pushed_w0(), -1, 'native: G reports no topline')
+
+  -- a scroll command reports its topline once
+  keys('gg')
+  t.clear(h)
+  keys('<C-d>')
+  t.expect(vim.fn.line('w0') > 1, '<C-d> should scroll')
+  t.eq(pushed_w0(), vim.fn.line('w0') - 1, 'native: <C-d> reports the topline')
+  t.eq(pushed_w0(), -1, 'native: the same topline is not reported twice')
+
+  -- note_viewport puts the window and the cursor exactly, the caret off
+  -- screen included, and the topline is not echoed back
+  local r = vsneo.note_viewport(45, 10, 90, 0, false, 0, 0, 0)
+  t.eq(r, true, 'native: note_viewport accepts an off-screen caret')
+  t.eq(vim.fn.line('w0'), 45, 'native: note_viewport places the window')
+  t.eq(vim.fn.line('.'), 90, 'native: the cursor stays on the caret')
+  t.eq(pushed_w0(), -1, 'native: Visual Studio\'s own topline is not echoed')
+
+  vim.g.vsneo_viewport_owner = nil
+  pushed_w0()
+  t.eq(vim.wo.followcursor, true, 'native: clearing the flag restores followcursor')
+  vim.g.vsneo_viewport_owner = 'vs'
+else
+  -- a motion, even one that scrolls nvim's window, reports no topline
+  t.clear(h)
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  keys('G')
+  t.expect(vim.fn.line('w0') > 1, 'G should have scrolled nvim\'s window')
+  t.eq(pushed_w0(), -1, 'owner vs: G reports no topline')
+
+  t.clear(h)
+  keys('gg')
+  keys('j')
+  t.eq(pushed_w0(), -1, 'owner vs: j reports no topline')
+
+  -- scroll commands do report it
+  for _, k in ipairs({ '<C-d>', '<C-e>', 'zz', 'zt', 'zb', 'z<CR>', '5<C-e>' }) do
+    t.clear(h)
+    vim.api.nvim_win_set_cursor(0, { 40, 0 })
+    keys(k)
+    t.eq(pushed_w0(), vim.fn.line('w0') - 1, 'owner vs: ' .. k .. ' reports the topline')
+  end
+
+  -- ... and only until the next key
+  t.clear(h)
+  keys('<C-d>')
+  keys('j')
+  t.eq(pushed_w0(), -1, 'owner vs: the key after a scroll command reports none')
+
+  -- z followed by a non-scroll key is not a scroll command, nor is zz typed
+  -- as the argument of f
+  t.clear(h)
+  keys('zR')
+  t.eq(pushed_w0(), -1, 'owner vs: zR reports no topline')
+  vim.api.nvim_buf_set_lines(0, 0, 1, false, { 'a z b' })
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  keys('fz')
+  t.eq(pushed_w0(), -1, 'owner vs: fz reports no topline')
+
+  -- visual mode: <C-d> extends the selection and reports the scroll
+  t.clear(h)
+  vim.api.nvim_win_set_cursor(0, { 10, 0 })
+  keys('v<C-d>')
+  t.eq(pushed_w0(), vim.fn.line('w0') - 1, 'owner vs: visual <C-d> reports the topline')
+  keys('<Esc>')
+
+  -- note_viewport: a known_top nvim's window has since left (j past its
+  -- edge, never reported) does not refuse Visual Studio's topline
+  keys('gg')
+  vim.api.nvim_win_set_cursor(0, { 50, 0 })
+  local w0 = vim.fn.line('w0')
+  local r = vsneo.note_viewport(45, 10, 50, 0, true, 50, 0, w0 + 7)
+  t.eq(r, true, 'owner vs: note_viewport should accept a stale known_top')
+  t.eq(vim.fn.line('w0'), 45, 'owner vs: note_viewport should place the window')
+
 end
-
--- ... and only until the next key
-t.clear(h)
-keys('<C-d>')
-keys('j')
-t.eq(pushed_w0(), -1, 'owner vs: the key after a scroll command reports none')
-
--- z followed by a non-scroll key is not a scroll command, nor is zz typed
--- as the argument of f
-t.clear(h)
-keys('zR')
-t.eq(pushed_w0(), -1, 'owner vs: zR reports no topline')
-vim.api.nvim_buf_set_lines(0, 0, 1, false, { 'a z b' })
-vim.api.nvim_win_set_cursor(0, { 1, 0 })
-keys('fz')
-t.eq(pushed_w0(), -1, 'owner vs: fz reports no topline')
-
--- visual mode: <C-d> extends the selection and reports the scroll
-t.clear(h)
-vim.api.nvim_win_set_cursor(0, { 10, 0 })
-keys('v<C-d>')
-t.eq(pushed_w0(), vim.fn.line('w0') - 1, 'owner vs: visual <C-d> reports the topline')
-keys('<Esc>')
-
--- note_viewport: a known_top nvim's window has since left (j past its
--- edge, never reported) does not refuse Visual Studio's topline
-keys('gg')
-vim.api.nvim_win_set_cursor(0, { 50, 0 })
-local w0 = vim.fn.line('w0')
-local r = vsneo.note_viewport(45, 10, 50, 0, true, 50, 0, w0 + 7)
-t.eq(r, true, 'owner vs: note_viewport should accept a stale known_top')
-t.eq(vim.fn.line('w0'), 45, 'owner vs: note_viewport should place the window')
 
 vim.g.vsneo_viewport_owner = nil
 t.clear(h)

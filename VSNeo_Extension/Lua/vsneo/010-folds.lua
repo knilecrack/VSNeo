@@ -440,8 +440,21 @@ local function push()
   -- col is already a 0-based byte offset, which is what ColumnMapper wants.
   -- line('w0') is the first visible line: zz, zt, zb and <C-e> move only
   -- this and never the cursor, so without it they are invisible.
-  local w0 = (scroll_silent or quiet_top or (viewport.vs_owns() and not viewport.cmd))
-    and -1 or (vim.fn.line('w0') - 1)
+  viewport.sync_option()
+  local w0 = -1
+  if scroll_silent or quiet_top then
+    w0 = -1
+  elseif viewport.native_owned() then
+    -- 'nofollowcursor': nvim's window moved only for a scroll command. Report
+    -- a topline Visual Studio has not set or heard yet, once.
+    local top = vim.fn.line('w0')
+    if top ~= vs_top then
+      vs_top = top
+      w0 = top - 1
+    end
+  elseif not viewport.vs_owns() or viewport.cmd then
+    w0 = vim.fn.line('w0') - 1
+  end
   vim.rpcnotify(chan, 'vsneo_state',
     m, pos[1] - 1, pos[2], w0, aline, acol, to_eol, syn)
 end

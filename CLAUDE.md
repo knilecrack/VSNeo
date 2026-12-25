@@ -616,7 +616,11 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   topline only right after a scroll command (`viewport.cmd`, set per key from
   `vim.on_key`), `ApplyScroll` takes it unguarded (`ScrollToNvimTop`), and
   every other caret move is revealed by `ViewportSynchronizer.RevealCaret`
-  (scrolloff edge step, or centred past half a screen). The guards described
+  (scrolloff edge step, or centred past half a screen). On an nvim with the
+  proposed `'followcursor'` option (`viewport.native`) the companion sets
+  `'nofollowcursor'` instead: nvim's window never follows its cursor, every
+  topline Visual Studio did not set (`vs_top`) is reported, and
+  `note_viewport` places window and cursor exactly. The guards described
   here are for the default two-owner mode only.
   Vertical `scrolloff` is user configuration, not a forced zero. The companion
   pushes its effective window-local value; follow-scroll recognition uses that

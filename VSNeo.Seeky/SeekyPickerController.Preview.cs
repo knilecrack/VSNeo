@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
@@ -18,10 +19,21 @@ namespace VSNeo.Seeky;
 
 internal static partial class SeekyPickerController
 {
-    private static async Task HandlePreviewAsync(string path, int? line, bool isBinary, bool isDirectory)
+    // Cap at ~200KB / 2000 lines — the preview is a glance, not an editor.
+    private const int PreviewMaxBytes = 200 * 1024;
+    private const int PreviewMaxLines = 2000;
+
+    private static bool PreviewSuperseded(int request) => request != Volatile.Read(ref previewGeneration);
+
+    private static async Task HandlePreviewAsync(string path, int? line, bool isBinary, bool isDirectory, int request)
     {
         try
         {
+            if (PreviewSuperseded(request))
+            {
+                return;
+            }
+
             // Document Outline and Current File preview the snapshot they searched, not the
             // file on disk: their line numbers came from the editor's text, unsaved edits
             // included. Every other mode's line numbers are fff's, from the file on disk.
@@ -29,7 +41,8 @@ internal static partial class SeekyPickerController
             if (editor is not null && !isDirectory && lastSearchMode is "path" or "buffer"
                 && string.Equals(path, RelativeToWorkspace(editor.DocumentPath), StringComparison.OrdinalIgnoreCase))
             {
-                PostJson(new { type = "preview", path, content = editor.PreviewText(), line });
+                string snapshotText = editor.PreviewText(line, out int snapshotFirstLine);
+                PostJson(new { type = "preview", path, content = snapshotText, line, firstLine = snapshotFirstLine });
                 return;
             }
 
@@ -64,31 +77,77 @@ internal static partial class SeekyPickerController
 
             string absolutePath = Path.Combine(workspace, path);
 
-            // Cap at ~200KB / 2000 lines — the preview is a glance, not an editor.
-            const int maxBytes = 200 * 1024;
-            const int maxLines = 2000;
-            var buffer = new byte[maxBytes];
+            byte[] buffer;
             int read;
+            bool truncated;
             using (var stream = new FileStream(
-                absolutePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, maxBytes, FileOptions.SequentialScan))
+                absolutePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, FileOptions.SequentialScan))
             {
-                read = await stream.ReadAsync(buffer, 0, maxBytes);
+                // Sized to the file: a full-size buffer per selection move lands on the large
+                // object heap, which only a gen2 collection frees.
+                long length = stream.Length;
+                truncated = length > PreviewMaxBytes;
+                buffer = new byte[(int)Math.Min(length, PreviewMaxBytes)];
+                read = await stream.ReadAsync(buffer, 0, buffer.Length);
             }
 
             string text = Encoding.UTF8.GetString(buffer, 0, read);
             string[] lines = text.Split('\n');
-            if (lines.Length > maxLines)
+            int firstLine = 1;
+            if (line is int wanted && (wanted > PreviewMaxLines || (truncated && wanted > lines.Length - 1)))
             {
-                text = string.Join("\n", lines.Take(maxLines));
+                // The match is past the cap: the top of the file would show nothing of it.
+                text = ReadPreviewWindow(absolutePath, wanted, out firstLine);
+            }
+            else if (lines.Length > PreviewMaxLines)
+            {
+                text = string.Join("\n", lines.Take(PreviewMaxLines));
             }
 
-            PostJson(new { type = "preview", path, content = text, line });
+            if (PreviewSuperseded(request))
+            {
+                return;
+            }
+
+            PostJson(new { type = "preview", path, content = text, line, firstLine });
         }
         catch (Exception ex)
         {
             SeekyLog.Error($"Preview of '{path}' failed", ex);
             PostStatus("preview failed: " + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// <see cref="PreviewMaxLines"/> lines around <paramref name="line"/> (1-based), for a match
+    /// the capped read from the top does not reach. <paramref name="firstLine"/> is the file
+    /// line the text starts at.
+    /// </summary>
+    private static string ReadPreviewWindow(string absolutePath, int line, out int firstLine)
+    {
+        firstLine = Math.Max(1, line - (PreviewMaxLines / 2));
+        var window = new StringBuilder();
+        using var stream = new FileStream(
+            absolutePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.SequentialScan);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        int number = 0;
+        while (reader.ReadLine() is string text)
+        {
+            number++;
+            if (number < firstLine)
+            {
+                continue;
+            }
+
+            if (number >= firstLine + PreviewMaxLines || window.Length > PreviewMaxBytes)
+            {
+                break;
+            }
+
+            _ = window.Append(text).Append('\n');
+        }
+
+        return window.ToString();
     }
 
     /// <summary>
@@ -310,6 +369,50 @@ internal static partial class SeekyPickerController
                 // Same RPC channel, so this runs after setqflist and VS follows the buffer switch.
                 _ = host.RequestAsync("nvim_command", "cfirst");
             }
+        }
+    }
+
+    /// <summary>
+    /// Exports rows as Visual Studio bookmarks: saved, curated locations, next to quickfix's
+    /// throwaway triage lists rather than instead of them. Needs no nvim. The picker stays
+    /// open - nothing is jumped to - and its status line says what was added. UI thread (a
+    /// page message).
+    /// </summary>
+    private static void HandleBookmarks(JsonElement message)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (!message.TryGetProperty("items", out JsonElement rows) || rows.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        var wanted = new List<SeekyBookmarkExport.Target>();
+        foreach (JsonElement row in rows.EnumerateArray())
+        {
+            string? path = GetString(row, "path");
+            if (path is null || (workspaceDir is null && !Path.IsPathRooted(path)))
+            {
+                continue;
+            }
+
+            wanted.Add(new SeekyBookmarkExport.Target(
+                workspaceDir is null ? path : Path.Combine(workspaceDir, path),
+                GetInt(row, "line") ?? 1,
+                GetString(row, "text") ?? string.Empty));
+        }
+
+        List<SeekyBookmarkExport.Target> targets = SeekyBookmarkExport.Select(wanted, out int overCap);
+        try
+        {
+            int added = SeekyBookmarks.Add(targets, out int alreadyThere, out int failed);
+            SeekyLog.Info($"Bookmarks: {added} added, {alreadyThere} already there, {failed} failed, "
+                + $"{overCap} over the cap ({GetString(message, "title")})");
+            PostStatus(SeekyBookmarkExport.Describe(added, alreadyThere, failed, overCap));
+        }
+        catch (Exception ex)
+        {
+            SeekyLog.Error("Bookmark export failed", ex);
+            PostStatus("bookmarks failed: " + ex.Message);
         }
     }
 }

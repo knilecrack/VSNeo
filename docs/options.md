@@ -452,7 +452,7 @@ means no motion at all.
 | `:Sethandler ...` | Choose Visual Studio or Neovim ownership for named keys by mode (`:sethandler` works too). See Key ownership below. |
 | `:VSNeoToggle [on\|off]` | Toggle Vim input, or explicitly enable/disable it. Neovim and the buffer mirrors stay alive, so edits made while disabled are not lost. The clickable mode badge and rebindable `Tools.VSNeoToggle` command do the same; the setting persists in Tools > Options > VSNeo > General. |
 | `:VSNeoInfo` | Show the extension, Visual Studio, Neovim and session diagnostics. The same report is under Tools > VSNeo: Diagnostics, which also works when Neovim failed to start. |
-| `:Seeky [mode] [query]` | The Seeky picker. Modes: `files` (default; an empty prompt lists recent files, and `Foo.cs:42:9` opens at that line and column), `grep`, `lines` (the current file, unsaved edits included; results start at the next match below the cursor), `symbols`, `outline`, `git`, `mixed` (files and folders; `dirs` still works), `resume` (reopens the last picker as you left it: query, results, selection), and the pickers only VSNeo can feed: `buffers` (open documents, most recent first), `oldfiles` (recent files, any folder), `marks` (Enter jumps with `` ` ``), `registers` (Enter pastes with `"xp`), `diagnostics` (the Error List), `vscommands` (Visual Studio commands; Enter runs one), `keymaps` (normal mode; Enter types the keys), `command_history` and `search_history` (Enter runs it again). From visual mode (`:'<,'>Seeky grep`) with no query, greps the selection. Settings (font, opacity, background blur) live in `%LOCALAPPDATA%\SeekyVS\settings.json`. |
+| `:Seeky [mode] [query]` | The Seeky picker. Modes: `files` (default; an empty prompt lists recent files, and `Foo.cs:42:9` opens at that line and column), `grep`, `lines` (the current file, unsaved edits included; results start at the next match below the cursor), `symbols`, `outline`, `git`, `mixed` (files and folders; `dirs` still works), `resume` (reopens the last picker as you left it: query, results, selection), and the pickers only VSNeo can feed: `buffers` (open documents, most recent first), `oldfiles` (recent files, any folder), `marks` (Enter jumps with `` ` ``), `registers` (Enter pastes with `"xp`), `diagnostics` (the Error List), `vscommands` (Visual Studio commands; Enter runs one), `keymaps` (normal mode; Enter types the keys), `command_history` and `search_history` (Enter runs it again), `quickfix` (nvim's current quickfix list, for example one exported with `Ctrl+Q`; Enter jumps to the entry as `:cc` does, so `:cnext` carries on from it) and `breakpoints` (every breakpoint on a file line; disabled ones are marked). From visual mode (`:'<,'>Seeky grep`) with no query, greps the selection. Settings (font, opacity, background blur) live in `%LOCALAPPDATA%\SeekyVS\settings.json`. |
 | `:VSNeoDnd [on\|off]` | Do not disturb; see above. |
 | `:VSNeoPreset [name\|none]` | Switch the preset live; no argument lists them. See Presets. |
 | `:e <file>` | Opens the file in Visual Studio (`:Edit`). `:e .` opens Solution Explorer. |
@@ -566,7 +566,8 @@ Inside the picker:
 | `Ctrl+D` | Grep rows: definitions only |
 | `Ctrl+F` | Grep inside the selected file or folder |
 | `Enter` / `Ctrl+V` / `Ctrl+X` | Open the pick / in a new vertical tab group (`:vsp`) / in a split (`:sp`). Picks land in normal mode. `Ctrl+V` takes the paste chord; `Shift+Insert` still pastes |
-| `Ctrl+Space` | Mark the selected row for quickfix export. Marked rows show `+`; toggling moves to the next result. With no marked rows, every listed result is exported |
+| `Ctrl+Space` | Mark the selected row for quickfix or bookmark export. Marked rows show `+`; toggling moves to the next result. With no marked rows, quickfix exports every listed result and bookmarks take the selected row |
+| `Ctrl+B` | Add Visual Studio bookmarks at the marked rows (or the selected one). The picker stays open and says what was added; see [Bookmarks](#bookmarks) |
 | `Ctrl+Q` | Replace nvim's quickfix list with the marked rows (or all listed results), close, and jump to the first; walk the rest with `:cnext` / `:cprev` (nvim's `]q` / `[q`) |
 | `Ctrl+Shift+Q` | Export into a new quickfix list instead, preserving the current list in quickfix history |
 | `Alt+Q` | Append to the current quickfix list and close without moving the editor |
@@ -599,6 +600,22 @@ For batch edits, `:cdo {cmd}` runs a command at every quickfix entry and
 ```vim
 :cfdo %s/OldName/NewName/ge
 ```
+
+### Bookmarks
+
+Quickfix is for triage: a list you walk once and replace with the next search.
+`Ctrl+B` is for locations you want to keep. It adds ordinary Visual Studio
+bookmarks, the ones `Edit.ToggleBookmark` makes: they show in the margin and in
+View > Bookmark Window, are walked with `Edit.NextBookmark` /
+`Edit.PreviousBookmark`, and are saved with the solution.
+
+- Mark rows with `Ctrl+Space`, then `Ctrl+B`. With nothing marked, the selected
+  row is bookmarked. Unlike quickfix, it never takes every listed result.
+- One export adds at most 25 bookmarks; the status line says how many were left
+  out. A line that already has a bookmark is skipped, so repeating an export
+  adds nothing twice.
+- Files that are not open are bookmarked without being opened.
+- It does not need nvim, and it does not touch the quickfix list.
 
 Review and narrow the list before batch edits, preferably on a clean
 source-control tree. Every matching file is switched through Visual Studio;
@@ -676,6 +693,7 @@ Rebind any of these in your rc.
 | `<leader>ss` / `so` / `sm` / `sr` | Seeky: workspace symbols / document outline / git modified / resume (same) |
 | `<leader>sb` / `s.` / `s'` / `s"` | Seeky: open documents / recent files / marks / registers (same) |
 | `<leader>sd` / `sk` / `s:` / `s?` | Seeky: diagnostics / keymaps / command history / search history (same) |
+| `<leader>sq` / `sB` | Seeky: the quickfix list / breakpoints (same) |
 | `<leader>f` | Format document (same) |
 | `.` | Repeat the last change, including one that went through insert mode (VSNeo reconstructs the typed text; see the design notes) |
 | `ar` / `ir` | A region / inner region: the innermost outlining region around the cursor (a method, class, namespace, block, `#region`, whatever the language service folds), linewise. `ir` leaves out the header and closing line. A count picks an outer one: `v2ar`, `d2ar`. |

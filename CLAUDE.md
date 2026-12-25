@@ -322,10 +322,21 @@ after `setState` carries `vsneo: true`, so standalone SeekyVS keeps
 Ctrl+V as paste. Keep any further page change equally additive, and make
 it in Seeky.
 
-Planned follow-up (user-approved, not implemented): keep quickfix for search
-triage and batch work, and add a separate export of marked picker results to
-Visual Studio Bookmarks for curated, saved locations. Cap each Bookmarks
-export at 25 entries; do not replace quickfix with Bookmarks.
+Quickfix (Ctrl+Q and its variants) is for search triage and batch work;
+Ctrl+B is the separate export of marked rows - or the selected one, never
+every listed result - to Visual Studio Bookmarks, for curated, saved
+locations. It does not replace quickfix. Visual Studio has no public call
+for "bookmark this line of that file": `VSNeo.Seeky/SeekyBookmarks.cs` does
+what Visual Studio's own Bookmark All does (`IVsFindTarget.MarkSpan`),
+asking the text manager for its private bookmark manager and calling
+`CreateItem`. Both interfaces are declared there by IID with only the first
+vtable slot each; a Visual Studio that moves them fails the export with a
+status line and nothing else. A file that is not open is loaded through an
+invisible editor (no tab), on the UI thread, which is why one export is
+capped at 25 (`SeekyBookmarkExport.Cap`, with the row selection, pure and
+unit-tested); a line that already has a bookmark is skipped. The page's
+`bookmarks` message is additive like the rest: sent only under
+`vsneo: true`.
 
 `resume` re-shows the hidden window without the `reset`/`setMode`
 sequence: the page never clears itself on hide, so query, results and
@@ -359,7 +370,9 @@ keyboard focus and drew no caret, intermittently. `HidePopup` therefore
 refocuses the editor the picker opened over (Escape) or the document a
 pick opened (`FocusEditor`, deferred to Input priority so Visual
 Studio's own activation handling cannot undo it); a click into another
-window closes the picker without stealing focus back. Into the page,
+Visual Studio window closes the picker without stealing focus back.
+Alt+Tab to another program closes it too, and that does refocus the
+editor: coming back, Visual Studio restores no focus itself. Into the page,
 WPF's `webView.Focus()` is a no-op while WPF still believes the control
 holds focus (Win32 focus left through the WebView2 child HWND, which
 WPF does not track), so `FocusPage` clears first. The page keeps its

@@ -184,6 +184,18 @@ for _, row in ipairs(hist) do if row.name == 'echo 1' then dupes = dupes + 1 end
 t.eq(dupes, 1, 'history is deduplicated')
 vim.fn.histadd('/', 'needle')
 t.eq(vsneo.seeky_source('search_history')[1].name, 'needle', 'search history')
+vim.fn.setqflist({
+  { bufnr = vim.api.nvim_get_current_buf(), lnum = 2, col = 3, text = '  beta line' },
+  { text = 'a build message with no file' },
+  { bufnr = vim.api.nvim_get_current_buf(), lnum = 3, col = 1, text = 'gamma' },
+})
+local qf = vsneo.seeky_source('quickfix')
+t.eq(#qf, 2, 'quickfix: entries with no place to go are left out')
+t.eq(qf[1].name, '1', 'quickfix: named by entry number')
+t.eq(qf[2].name, '3', 'quickfix: numbers are the list\'s own, :cc takes them')
+t.eq(qf[1].line, 2, 'quickfix: line')
+t.eq(qf[1].text, 'beta line', 'quickfix: trimmed text')
+vim.fn.setqflist({})
 t.eq(#vsneo.seeky_source('nonsense'), 0, 'unknown mode lists nothing')
 
 -- A user mapping that merely overlaps the keys keeps the default away: the

@@ -66,9 +66,10 @@ internal static partial class SeekyPickerController
 
     // Hiding (instead of closing) keeps WebView2 and the page loaded — the next popup is
     // instant. The window is only closed on extension teardown.
-    // restoreEditorFocus: true when the user dismissed the picker (Escape), so the editor it
+    // restoreEditorFocus: true when the user dismissed the picker (Escape, or Alt+Tab to another
+    // program), so the editor it
     // opened over gets its focus back; false when focus went somewhere on purpose — a pick
-    // (HandleOpen focuses the opened document) or a click into another window.
+    // (HandleOpen focuses the opened document) or a click into another Visual Studio window.
     private static void HidePopup(bool restoreEditorFocus)
     {
         if (window is null || !window.IsVisible)

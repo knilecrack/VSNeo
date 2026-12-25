@@ -49,7 +49,10 @@ internal static partial class SeekyPickerController
                     bool isDirectory = GetBool(doc.RootElement, "directory");
                     if (path is not null)
                     {
-                        _ = Task.Run(() => HandlePreviewAsync(path, line, isBinary, isDirectory));
+                        // Numbered here, on the UI thread, in the order the page asked: a read
+                        // that a later request has overtaken is dropped, not posted.
+                        int request = Interlocked.Increment(ref previewGeneration);
+                        _ = Task.Run(() => HandlePreviewAsync(path, line, isBinary, isDirectory, request));
                     }
 
                     break;
@@ -84,6 +87,10 @@ internal static partial class SeekyPickerController
 
                 case "quickfix":
                     HandleQuickfix(doc.RootElement);
+                    break;
+
+                case "bookmarks":
+                    HandleBookmarks(doc.RootElement);
                     break;
 
                 case "pick":

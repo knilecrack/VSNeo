@@ -270,6 +270,8 @@ for _, m in ipairs({
   { '<leader>sk', 'keymaps', 'keymaps' },
   { '<leader>s:', 'command_history', 'command history' },
   { '<leader>s?', 'search_history', 'search history' },
+  { '<leader>sq', 'quickfix', 'the quickfix list' },
+  { '<leader>sB', 'breakpoints', 'breakpoints' },
 }) do
   local lhs, mode, what, word = m[1], m[2], m[3], m[4]
   if vim.fn.mapcheck(lhs, 'n') == '' then

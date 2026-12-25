@@ -276,11 +276,10 @@ internal static partial class SeekyPickerController
                 foreach (var h in hits)
                 {
                     // Onto the name, like gd lands: the declaration line starts with modifiers.
-                    texts[JumpKey(h.Path, h.Line)] = h.Text;
-                    columns[JumpKey(h.Path, h.Line)] =
-                        SymbolClassifier.TryClassify(h.Path, h.Text, out SymbolClassifier.Symbol symbol)
-                            ? symbol.NameStart
-                            : -1;
+                    // The engine's column, counted in the whole line. h.Text is that line
+                    // trimmed, so a column taken from it was short by the indent - and for the
+                    // same reason it is no text to convert the column with (jumpTexts).
+                    columns[JumpKey(h.Path, h.Line)] = h.Col;
                 }
 
                 items = hits

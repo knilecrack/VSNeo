@@ -162,12 +162,16 @@ end
 -- without a full walk only the regions holding the cursor are checked: a
 -- motion opens folds only there ('foldopen'), and zo/zc/za act there.
 -- Everything else that changes folds - zR/zM and the rest of the z family,
--- an ex command - comes through a z or the command line, which on_key (with
--- the Escape push, below) sees - it sees the keys of mappings and :normal
--- too - and answers with a full walk. Whatever slips past both ('foldclose'
+-- an ex command - comes through a z or the command line, which on_key sees
+-- (the keys of mappings and :normal too) and answers with a full walk. Whatever slips past both ('foldclose'
 -- set to all, a plugin's Lua calling vim.cmd.foldclose()) is caught by the
 -- full walk that runs once pushes have been quiet for 200 ms.
 local fold_check = { full = true, timer = nil }
+vim.on_key(function(key)
+  if key == 'z' or key == ':' or vim.api.nvim_get_mode().mode:sub(1, 1) == 'c' then
+    fold_check.full = true
+  end
+end, vim.api.nvim_create_namespace('vsneo_fold_check'))
 
 local function detect_fold_changes(full)
   if #agreed_folds == 0 then return end
@@ -554,10 +558,6 @@ end
 local esc_key = vim.api.nvim_replace_termcodes('<Esc>', true, false, true)
 vim.on_key(function(key, typed)
   if typed ~= nil and typed ~= '' then quiet_top = false end   -- see quiet_top
-  -- See fold_check: a z command or the command line can change any fold.
-  if key == 'z' or key == ':' or vim.api.nvim_get_mode().mode:sub(1, 1) == 'c' then
-    fold_check.full = true
-  end
   if key == esc_key then vim.schedule(push) end
 end, vim.api.nvim_create_namespace('vsneo_esc_push'))
 

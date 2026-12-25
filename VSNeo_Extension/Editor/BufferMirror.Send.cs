@@ -124,6 +124,23 @@ internal sealed partial class BufferMirror
                 w.WriteValue(IsDirty);
             });
 
+    /// <summary>
+    /// The drift repair narrowed down (Verify): nvim's lines [first, nvimEnd)
+    /// replaced with Visual Studio's [first, vsEnd), plus the changedtick.
+    /// </summary>
+    private Task<object?> SetLinesRangeAsync(long buf, ITextSnapshot snapshot, int first, int vsEnd, int nvimEnd) =>
+        _session.ExecLuaAsync(
+            "return vsneo.set_lines_range(...)",
+            w =>
+            {
+                w.WriteArrayHeader(5);
+                w.WriteInt64(buf);
+                w.WriteInt64(first);
+                w.WriteInt64(nvimEnd);
+                w.WriteSnapshotLines(snapshot, first, vsEnd);
+                w.WriteValue(IsDirty);
+            });
+
     // ---- 'modified' follows Visual Studio's dirty state -------------------
     //
     // nvim's 'modified' is what a statusline's %m (and any plugin) reads, and
@@ -292,6 +309,10 @@ internal sealed partial class BufferMirror
 
     private void OnBufferChanged(object sender, TextContentChangedEventArgs e)
     {
+        // Every change, nvim's applied ones included: Verify narrows its hash
+        // to what changed since the last agreement (NoteChanged).
+        NoteChanged(e);
+
         if (_disposed || !_session.IsReady)
         {
             return;

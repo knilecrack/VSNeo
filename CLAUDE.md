@@ -669,7 +669,14 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   agreement hashes nothing on either side (`vsneo.buffer_hash(buf,
   known_tick)`); and the VS-side hash streams the snapshot through reused
   buffers - the old whole-file string copies landed on the large object heap,
-  and only gen2 collections free that.
+  and only gen2 collections free that. When both sides moved, only the lines
+  between the unchanged head and tail are hashed: each side tracks the
+  smallest untouched prefix and suffix since the last agreement (VS from its
+  `Changed` events, nvim from an `on_lines` listener), the hashed middle is
+  the union of both, and a mismatch is repaired over that middle alone
+  (`vsneo.set_lines_range`). The nvim side narrows only when its tracker's
+  base tick is the agreed tick; anything uncertain (a reload, a lost change
+  list, a wild mismatch) falls back to the whole file.
 - Visual Studio's line model also breaks lines on U+0085, U+2028 and U+2029;
   nvim's does not. The prime and the hash both walk VS lines, so nvim holds one
   extra line per such break and the two still hash equal; an nvim edit touching

@@ -45,4 +45,24 @@ public class SnapshotLinesTests
         Assert.True(r.TryReadValue(out var value));
         Assert.Equal(lines, Assert.IsType<object[]>(value));
     }
+
+    [Fact]
+    public void A_line_range_encodes_only_those_lines()
+    {
+        var lines = new[] { "zero", "one", "twö", "", "four" };
+        ITextSnapshot snapshot = new StubSnapshot(string.Join("\n", lines));
+
+        var w = new MsgPackWriter();
+        w.WriteSnapshotLines(snapshot, 1, 4);
+
+        var r = new MsgPackReader(w.Buffer, 0, w.Length);
+        Assert.True(r.TryReadValue(out var value));
+        Assert.Equal(new[] { "one", "twö", "" }, Assert.IsType<object[]>(value));
+
+        var empty = new MsgPackWriter();
+        empty.WriteSnapshotLines(snapshot, 2, 2);
+        var e = new MsgPackReader(empty.Buffer, 0, empty.Length);
+        Assert.True(e.TryReadValue(out var none));
+        Assert.Empty(Assert.IsType<object[]>(none));
+    }
 }

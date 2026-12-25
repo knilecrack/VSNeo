@@ -581,25 +581,6 @@ _G.vsneo = {
     vim.bo[buf].buflisted = true
   end,
 
-  -- Digest of the whole buffer for BufferMirror's settle check, as
-  -- [sha256, lineCount]. The '\n' join mirrors how the C# side joins its
-  -- lines, so equal hashes mean equal line arrays - and the settled case
-  -- (nearly every pass) stays a tiny round trip instead of shipping every
-  -- line of the file back over the pipe on each editing pause.
-  -- The mirror's drift check (BufferMirror.Verify): { sha256 of the lines
-  -- joined with '\n', line count, changedtick }. known_tick is the tick of
-  -- the last state both sides agreed on; while the buffer is still at it,
-  -- nothing changed, and the answer is { '', line count, tick } without
-  -- reading the lines at all.
-  buffer_hash = function(buf, known_tick)
-    local tick = vim.api.nvim_buf_get_changedtick(buf)
-    if known_tick and known_tick >= 0 and tick == known_tick then
-      return { '', vim.api.nvim_buf_line_count(buf), tick }
-    end
-    local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    return { vim.fn.sha256(table.concat(lines, '\n')), #lines, tick }
-  end,
-
   -- BufferMirror's write path. The echo guard needs the changedtick each
   -- write leaves behind, and fetching it separately was a second round trip
   -- per typed character: set_text, wait, get_changedtick, wait. Here the
@@ -721,4 +702,96 @@ _G.vsneo = {
     return out
   end,
 }
+
+------------------------------------------------------------------
+-- The mirror's drift check (BufferMirror.Verify) and its repair.
+--
+-- buffer_hash(buf, known_tick, agreed_tick, vs_prefix, vs_suffix) answers
+-- { sha256, line count, changedtick, prefix, suffix }: the hash of lines
+-- [prefix, line count - suffix) joined with '\n', the exact convention the
+-- C# side hashes with, so equal hashes mean equal line arrays. known_tick is
+-- the tick of the last state both sides agreed on; while the buffer is still
+-- at it, nothing changed, and the answer is { '', line count, tick } without
+-- reading the lines at all.
+--
+-- Past that, only the stretch either side changed since that agreement is
+-- hashed. Every change here is seen by an on_lines listener as "the first N
+-- lines and the last M lines are untouched"; Visual Studio counts its own
+-- the same way since the agreed snapshot (vs_prefix, vs_suffix). Lines
+-- outside both were equal at the agreement and nobody has touched them, so
+-- only the middle can differ: a 20,000-line file with one edited method
+-- hashes the method, not the file (7 ms -> well under 1). The tracking
+-- restarts at every call, so it is valid only when the agreement the
+-- extension names (agreed_tick) is the tick of the previous call; anything
+-- else - first call, a disagreement, a reload - hashes everything, prefix 0.
+------------------------------------------------------------------
+do
+  local track = {}      -- buf -> { base = tick, prefix = n, suffix = n }
+  local attached = {}   -- buf -> true while our on_lines listener is attached
+
+  local function listen(buf)
+    if attached[buf] then return end
+    local ok = pcall(vim.api.nvim_buf_attach, buf, false, {
+      on_lines = function(_, b, _, first, _, last_new)
+        local d = track[b]
+        if d then
+          if first < d.prefix then d.prefix = first end
+          local after = vim.api.nvim_buf_line_count(b) - last_new
+          if after < d.suffix then d.suffix = after end
+        end
+      end,
+      on_reload = function(_, b) track[b] = nil end,
+      on_detach = function(_, b)
+        track[b] = nil
+        attached[b] = nil
+      end,
+    })
+    if ok then attached[buf] = true end
+  end
+
+  vsneo.buffer_hash = function(buf, known_tick, agreed_tick, vs_prefix, vs_suffix)
+    if buf == 0 then buf = vim.api.nvim_get_current_buf() end
+    local tick = vim.api.nvim_buf_get_changedtick(buf)
+    local n = vim.api.nvim_buf_line_count(buf)
+    if known_tick and known_tick >= 0 and tick == known_tick then
+      return { '', n, tick }
+    end
+
+    local prefix, suffix = 0, 0
+    local d = track[buf]
+    if d and attached[buf] and agreed_tick and agreed_tick >= 0 and d.base == agreed_tick
+       and vs_prefix and vs_prefix >= 0 and vs_suffix and vs_suffix >= 0 then
+      prefix = math.min(vs_prefix, d.prefix)
+      suffix = math.min(vs_suffix, d.suffix)
+    end
+    -- Nothing changed on either side (a tick moved by 'modified' alone):
+    -- the middle is empty, and so is the hash's input on both sides.
+    if prefix > n then prefix = n end
+    if suffix > n - prefix then suffix = n - prefix end
+
+    listen(buf)
+    track[buf] = { base = tick, prefix = math.huge, suffix = math.huge }
+
+    local lines = vim.api.nvim_buf_get_lines(buf, prefix, n - suffix, false)
+    return { vim.fn.sha256(table.concat(lines, '\n')), n, tick, prefix, suffix }
+  end
+
+  -- The repair for a drift buffer_hash narrowed down: lines [first, last)
+  -- replaced with Visual Studio's, everything around them already equal.
+  -- set_all_lines otherwise, and the same bookkeeping as it.
+  vsneo.set_lines_range = function(buf, first, last, lines, modified)
+    local before = vim.api.nvim_buf_get_changedtick(buf)
+    vim.api.nvim_buf_set_lines(buf, first, last, false, lines)
+    if modified ~= nil then vsneo.set_modified(buf, modified) end
+    if buf == 0 or buf == vim.api.nvim_get_current_buf() then
+      agreed_folds = {}
+      agreed_tick = -1
+      folds_dirty = true
+    end
+    local tick = vim.api.nvim_buf_get_changedtick(buf)
+    if mirror_wrote then mirror_wrote(buf, before, tick) end
+    return tick
+  end
+end
+
 

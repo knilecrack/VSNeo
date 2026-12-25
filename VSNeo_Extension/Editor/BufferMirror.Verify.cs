@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using Microsoft.VisualStudio.Text;
 using VSNeo_Extension.Infrastructure;
@@ -85,8 +86,21 @@ internal sealed partial class BufferMirror
             // has not moved either, it answers without hashing, and neither
             // side reads the file at all.
             long knownTick = buf == _agreedBuffer && version == _agreedVersion ? _agreedTick : -1;
+
+            // Past that, only what either side changed since the agreement
+            // is hashed (vsneo.buffer_hash): Visual Studio's untouched head
+            // and tail since the agreed snapshot, which nvim combines with
+            // its own. -1 when there is no agreement to narrow from.
+            long agreedTick = buf == _agreedBuffer ? _agreedTick : -1;
+            int vsPrefix = -1, vsSuffix = -1;
+            if (agreedTick >= 0 && !ChangedSince(_agreedVersion, version, out vsPrefix, out vsSuffix))
+            {
+                agreedTick = -1;
+            }
+
             var raw = await _session.RequestAsync(
-                "nvim_exec_lua", "return vsneo.buffer_hash(...)", new object[] { buf, knownTick })
+                "nvim_exec_lua", "return vsneo.buffer_hash(...)",
+                new object[] { buf, knownTick, agreedTick, vsPrefix, vsSuffix })
                                     .ConfigureAwait(false) as object[];
             if (raw == null || raw.Length < 2 || _disposed)
             {
@@ -96,16 +110,28 @@ internal sealed partial class BufferMirror
             var theirsHash = NvimStateHub.AsString(raw[0]);
             int theirLines = Convert.ToInt32(raw[1]);
             long theirTick = raw.Length > 2 ? ToLong(raw[2]) : -1;
+            int prefix = raw.Length > 4 ? Convert.ToInt32(raw[3]) : 0;
+            int suffix = raw.Length > 4 ? Convert.ToInt32(raw[4]) : 0;
+            bool narrowed = prefix >= 0 && suffix >= 0
+                && prefix + suffix <= theirLines && prefix + suffix <= snapshot.LineCount;
+            if (!narrowed)
+            {
+                prefix = 0;
+                suffix = 0;
+            }
 
             bool unchanged = knownTick >= 0 && string.IsNullOrEmpty(theirsHash);
             if (unchanged
                 || (snapshot.LineCount == theirLines
                     && !string.IsNullOrEmpty(theirsHash)
-                    && string.Equals(theirsHash, HashSnapshot(snapshot), StringComparison.OrdinalIgnoreCase)))
+                    && string.Equals(theirsHash,
+                        HashSnapshot(snapshot, prefix, snapshot.LineCount - suffix),
+                        StringComparison.OrdinalIgnoreCase)))
             {
                 _agreedBuffer = theirTick >= 0 ? buf : -1;
                 _agreedVersion = version;
                 _agreedTick = theirTick;
+                ForgetChangesThrough(version);
 
                 // Settled and identical, so nothing can still be in flight. An
                 // echo counted but never delivered would otherwise persist for the
@@ -122,6 +148,7 @@ internal sealed partial class BufferMirror
             _agreedBuffer = -1;
             _agreedVersion = -1;
             _agreedTick = -1;
+            ForgetChangesThrough(version);
 
             // The comparison above was against the snapshot read before the
             // round trip. If Visual Studio has moved on since, the mismatch
@@ -175,8 +202,23 @@ internal sealed partial class BufferMirror
             // applying it grew VS by exactly the gap, which widened the gap,
             // which triggered the next resend. Fifty-two lines every five
             // hundred milliseconds, without limit.
-            await TrackWriteAsync(buf, () => SetAllLinesAsync(buf, snapshot))
-                .ConfigureAwait(false);
+            //
+            // Narrowed, only the stretch that can differ is replaced: the
+            // lines around it were equal at the last agreement and neither
+            // side has touched them since. A re-prime is the whole file.
+            if (narrowed && (prefix > 0 || suffix > 0) && !WildlyApart(snapshot.LineCount, theirLines))
+            {
+                Log.Write("drift in buffer " + buf + " is within lines " + prefix + ".."
+                          + (snapshot.LineCount - suffix) + " - resending only those");
+                int first = prefix, vsEnd = snapshot.LineCount - suffix, nvimEnd = theirLines - suffix;
+                await TrackWriteAsync(buf, () => SetLinesRangeAsync(buf, snapshot, first, vsEnd, nvimEnd))
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await TrackWriteAsync(buf, () => SetAllLinesAsync(buf, snapshot))
+                    .ConfigureAwait(false);
+            }
 
             // The repair replaced every line, and nvim's manual folds went
             // with them: tell the fold synchronizer, as the prime does.
@@ -194,9 +236,9 @@ internal sealed partial class BufferMirror
 #pragma warning restore VSTHRD100
 
     /// <summary>
-    /// sha256 of the lines joined with '\n' - the exact convention
-    /// vsneo.buffer_hash uses on the nvim side, so equal digests mean equal
-    /// line arrays. Runs on the verify timer thread, never the key path.
+    /// sha256 of lines [firstLine, endLine) joined with '\n' - the exact
+    /// convention vsneo.buffer_hash uses on the nvim side, so equal digests
+    /// mean equal line arrays. Runs on the verify timer thread, never the key path.
     ///
     /// Streamed: each line is copied out of the snapshot in chunks through
     /// one reused char buffer, encoded through one reused byte buffer, and
@@ -210,7 +252,7 @@ internal sealed partial class BufferMirror
     /// The buffers are this mirror's own: Verify never overlaps itself
     /// (_verifying), and mirrors verify concurrently.
     /// </summary>
-    private string HashSnapshot(ITextSnapshot snapshot)
+    private string HashSnapshot(ITextSnapshot snapshot, int firstLine, int endLine)
     {
         var chars = _hashChars ??= new char[HashChunk];
         var bytes = _hashBytes ??= new byte[System.Text.Encoding.UTF8.GetMaxByteCount(HashChunk)];
@@ -226,8 +268,7 @@ internal sealed partial class BufferMirror
         sha.Initialize();
         {
             int count;
-            int lineCount = snapshot.LineCount;
-            for (int i = 0; i < lineCount; i++)
+            for (int i = firstLine; i < endLine; i++)
             {
                 var line = snapshot.GetLineFromLineNumber(i);
                 int pos = line.Start.Position, end = line.End.Position;
@@ -242,7 +283,7 @@ internal sealed partial class BufferMirror
 
                 // The separator goes through the encoder too, so anything it
                 // is still holding comes out before it, in order.
-                if (i < lineCount - 1)
+                if (i < endLine - 1)
                 {
                     chars[0] = '\n';
                     count = encoder.GetBytes(chars, 0, 1, bytes, 0, false);
@@ -273,6 +314,114 @@ internal sealed partial class BufferMirror
         }
 
         return new string(hex);
+    }
+
+    // ---- What changed since the last agreement --------------------------
+    //
+    // Every Visual Studio change, as the lines it left untouched: the first
+    // `Prefix` lines and the last `Suffix` lines of the snapshot after it.
+    // Taken over a run of changes, the minimum of each is still untouched by
+    // all of them (a later change above an earlier one only lowers the
+    // prefix, and the same from the end). Verify hands that pair to nvim,
+    // which combines it with its own count since the agreement and hashes
+    // only the middle - one edited method, not the whole 20,000-line file,
+    // on every editing pause. Recorded on the UI thread, read on the verify
+    // thread, hence the lock. Entries at or before an agreed version are
+    // dropped; past MaxChangeEntries (a huge paste of spans, a long session
+    // with no agreement) the list is dropped instead and the next pass
+    // hashes everything.
+    private readonly struct ChangedLines
+    {
+        public ChangedLines(int version, int prefix, int suffix)
+        {
+            Version = version;
+            Prefix = prefix;
+            Suffix = suffix;
+        }
+
+        public int Version { get; }
+        public int Prefix { get; }
+        public int Suffix { get; }
+    }
+
+    private const int MaxChangeEntries = 4096;
+    private readonly object _changesLock = new object();
+    private readonly List<ChangedLines> _changes = new List<ChangedLines>();
+    private int _changesLostThrough = -1;   // versions up to here have no record
+
+    private void NoteChanged(TextContentChangedEventArgs e)
+    {
+        if (e.Changes.Count == 0)
+        {
+            return;
+        }
+
+        var after = e.After;
+        int lines = after.LineCount;
+        int prefix = int.MaxValue, suffix = int.MaxValue;
+        foreach (var change in e.Changes)
+        {
+            int startLine = after.GetLineNumberFromPosition(change.NewPosition);
+            int endLine = after.GetLineNumberFromPosition(change.NewEnd);
+            prefix = Math.Min(prefix, startLine);
+            suffix = Math.Min(suffix, lines - 1 - endLine);
+        }
+
+        int version = e.AfterVersion.VersionNumber;
+        lock (_changesLock)
+        {
+            if (_changes.Count >= MaxChangeEntries)
+            {
+                _changes.Clear();
+                _changesLostThrough = version;
+                return;
+            }
+
+            _changes.Add(new ChangedLines(version, prefix, suffix));
+        }
+    }
+
+    /// <summary>
+    /// The lines untouched by every Visual Studio change after
+    /// <paramref name="agreed"/> up to <paramref name="current"/>. False when
+    /// that cannot be told (no agreement, or the record was dropped).
+    /// int.MaxValue for both when nothing changed.
+    /// </summary>
+    private bool ChangedSince(int agreed, int current, out int prefix, out int suffix)
+    {
+        prefix = int.MaxValue;
+        suffix = int.MaxValue;
+        if (agreed < 0)
+        {
+            return false;
+        }
+
+        lock (_changesLock)
+        {
+            if (_changesLostThrough > agreed)
+            {
+                return false;
+            }
+
+            foreach (var c in _changes)
+            {
+                if (c.Version > agreed && c.Version <= current)
+                {
+                    prefix = Math.Min(prefix, c.Prefix);
+                    suffix = Math.Min(suffix, c.Suffix);
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private void ForgetChangesThrough(int version)
+    {
+        lock (_changesLock)
+        {
+            _changes.RemoveAll(c => c.Version <= version);
+        }
     }
 
     /// <summary>

@@ -59,15 +59,22 @@ internal sealed class MsgPackWriter
     /// across the chunks, so a surrogate pair split across a chunk boundary
     /// still encodes as one character.
     /// </summary>
-    public void WriteSnapshotLines(Microsoft.VisualStudio.Text.ITextSnapshot snapshot)
+    public void WriteSnapshotLines(Microsoft.VisualStudio.Text.ITextSnapshot snapshot) =>
+        WriteSnapshotLines(snapshot, 0, snapshot.LineCount);
+
+    /// <summary>
+    /// Lines [<paramref name="first"/>, <paramref name="endLine"/>) of a
+    /// snapshot, the same way: the drift repair resends only the stretch
+    /// that differs.
+    /// </summary>
+    public void WriteSnapshotLines(Microsoft.VisualStudio.Text.ITextSnapshot snapshot, int first, int endLine)
     {
-        int lineCount = snapshot.LineCount;
-        WriteArrayHeader(lineCount);
+        WriteArrayHeader(endLine - first);
 
         var chars = _lineChars ??= new char[4096];
         var encoder = _lineEncoder ??= Encoding.UTF8.GetEncoder();
 
-        for (int i = 0; i < lineCount; i++)
+        for (int i = first; i < endLine; i++)
         {
             var line = snapshot.GetLineFromLineNumber(i);
             int pos = line.Start.Position, end = line.End.Position;

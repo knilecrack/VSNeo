@@ -224,6 +224,12 @@ internal sealed partial class ViewportSynchronizer
     internal void RevealCaret(IWpfTextView view, int fromLine, int toLine)
     {
         Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+        RevealCaret(view, fromLine, toLine, retried: false);
+    }
+
+    private void RevealCaret(IWpfTextView view, int fromLine, int toLine, bool retried)
+    {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
         var state = VSNeo_ExtensionPackage.Session?.State;
         if (SmoothScroller.IsWheeling(view))
         {
@@ -247,6 +253,27 @@ internal sealed partial class ViewportSynchronizer
             || lines.FormattedSpan.Snapshot != view.TextSnapshot)
         {
             view.Caret.EnsureVisible();
+
+            // The caret apply runs right behind the mirror's drain (p, o),
+            // before the view has laid out the new snapshot: EnsureVisible
+            // alone knows no 'scrolloff' and centres nothing, and nvim's own
+            // topline is not reported in this mode. Once more after the
+            // layout, if the caret is still on that line.
+            if (!retried && state != null && !view.IsClosed)
+            {
+                _ = view.VisualElement.Dispatcher.BeginInvoke(
+                    Infrastructure.UiPriority.KeyResponse,
+                    new Action(() =>
+                    {
+                        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+                        if (!view.IsClosed
+                            && view.Caret.Position.BufferPosition.GetContainingLine().LineNumber == toLine)
+                        {
+                            RevealCaret(view, fromLine, toLine, retried: true);
+                        }
+                    }));
+            }
+
             return;
         }
 
@@ -277,6 +304,14 @@ internal sealed partial class ViewportSynchronizer
 
         var snapshot = view.TextSnapshot;
         int top = FoldsIn(view, Math.Max(0, toLine - rows), toLine).LineRowsAbove(toLine, half);
+
+        // Never past the last topline nvim can show (the last line on the
+        // bottom row), as nvim places G: centred there, half the view was
+        // blank, the capture counted it past the end and sent nothing, and
+        // H/M/L worked on a window half a screen off.
+        int lastLine = snapshot.LineCount - 1;
+        int maxTop = FoldsIn(view, Math.Max(0, lastLine - rows), lastLine).LineRowsAbove(lastLine, rows - 1);
+        top = Math.Max(0, Math.Min(top, maxTop));
         Infrastructure.Log.Key("viewport: revealing caret line " + toLine + ", centred at top " + top);
         Volatile.Write(ref _captureStale, 1);
         if (!SmoothScroller.For(view).ScrollTo(top))

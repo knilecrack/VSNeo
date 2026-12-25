@@ -279,7 +279,10 @@ local function send_scrolloff()
   -- 0 is truthy in Lua: `let g:vsneo_edge_jump = 0` must stay off.
   local v = vim.g.vsneo_edge_jump
   local edge_jump = (v == true or v == 1) and 1 or 0
-  local owner = viewport.vs_owns() and 1 or 0
+  -- The one place the owner flag is read: latched here, so the companion
+  -- changes mode in the same message that tells the extension.
+  viewport.owner = vim.g.vsneo_viewport_owner == 'vs'
+  local owner = viewport.owner and 1 or 0
   local key = value .. ':' .. edge_jump .. ':' .. owner
   if key == last_scrolloff then return end
   last_scrolloff = key

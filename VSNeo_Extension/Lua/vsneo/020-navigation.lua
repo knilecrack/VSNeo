@@ -377,10 +377,17 @@ _G.vsneo = {
     -- Not when Visual Studio owns the viewport: nvim's own window moves
     -- (j past its edge) are never reported then, so known_top is stale by
     -- design and Visual Studio's topline is the one that counts.
-    if known_top ~= nil and known_top > 0 and w0 ~= known_top and w0 ~= vs_top
-       and not viewport.vs_owns() then
-      vs_top = w0
-      return false
+    -- It still guards a scroll command there: with 'nofollowcursor' only one
+    -- moves nvim's window, and without it while viewport.cmd is set. vs_top
+    -- is left alone then - the command's push has yet to report this line,
+    -- and reports only a line that differs from vs_top.
+    if known_top ~= nil and known_top > 0 and w0 ~= known_top and w0 ~= vs_top then
+      if not viewport.vs_owns() then
+        vs_top = w0
+        return false
+      elseif viewport.native or viewport.cmd then
+        return false
+      end
     end
 
     local last = vim.fn.line('$')

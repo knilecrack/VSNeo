@@ -187,20 +187,24 @@ local quiet_top = false
 -- page keys - flagged per key by viewport.cmd below. A motion that leaves the
 -- window (j at the edge, G, n) reports no topline: Visual Studio reveals the
 -- caret itself, with the 'scrolloff' padding, and centres a far jump.
--- Read on every push; the extension hears it through vsneo_scrolloff
--- (startup, :source).
+-- owner: the flag as last sent to the extension (send_scrolloff: startup,
+-- :source, BufWinEnter). Latched, never read live: both halves must change
+-- mode together, or one reports toplines the other applies unguarded.
 -- cmd: true from a scroll command's last key until the next key; pushes in
--- between report the topline even when Visual Studio owns the viewport.
+-- between report a topline Visual Studio has not set or heard (vs_top) even
+-- when it owns the viewport. Only a changed one: cmd outlives its command,
+-- and the push after Visual Studio's own note_viewport echoed that topline
+-- back, which cut a wheel glide short.
 -- native: this nvim has the window option 'followcursor' (proposed upstream,
 -- see docs/experiments.md). With it, 'nofollowcursor' while Visual Studio
 -- owns the viewport means nvim's window never scrolls by itself: only scroll
 -- commands move it, so every topline change is reported and viewport.cmd's
 -- key list is not needed; note_viewport places the window and the cursor
 -- exactly, the cursor off screen included.
-local viewport = { cmd = false }
+local viewport = { cmd = false, owner = false }
 viewport.native = pcall(vim.api.nvim_get_option_info2, 'followcursor', {})
 function viewport.vs_owns()
-  return vim.g.vsneo_viewport_owner == 'vs'
+  return viewport.owner
 end
 -- Keeps the current window's 'followcursor' in step with the owner flag.
 -- Called on every state push: reading a window option is cheap, and the

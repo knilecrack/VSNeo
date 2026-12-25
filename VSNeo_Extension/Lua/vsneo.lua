@@ -187,20 +187,24 @@ local quiet_top = false
 -- page keys - flagged per key by viewport.cmd below. A motion that leaves the
 -- window (j at the edge, G, n) reports no topline: Visual Studio reveals the
 -- caret itself, with the 'scrolloff' padding, and centres a far jump.
--- Read on every push; the extension hears it through vsneo_scrolloff
--- (startup, :source).
+-- owner: the flag as last sent to the extension (send_scrolloff: startup,
+-- :source, BufWinEnter). Latched, never read live: both halves must change
+-- mode together, or one reports toplines the other applies unguarded.
 -- cmd: true from a scroll command's last key until the next key; pushes in
--- between report the topline even when Visual Studio owns the viewport.
+-- between report a topline Visual Studio has not set or heard (vs_top) even
+-- when it owns the viewport. Only a changed one: cmd outlives its command,
+-- and the push after Visual Studio's own note_viewport echoed that topline
+-- back, which cut a wheel glide short.
 -- native: this nvim has the window option 'followcursor' (proposed upstream,
 -- see docs/experiments.md). With it, 'nofollowcursor' while Visual Studio
 -- owns the viewport means nvim's window never scrolls by itself: only scroll
 -- commands move it, so every topline change is reported and viewport.cmd's
 -- key list is not needed; note_viewport places the window and the cursor
 -- exactly, the cursor off screen included.
-local viewport = { cmd = false }
+local viewport = { cmd = false, owner = false }
 viewport.native = pcall(vim.api.nvim_get_option_info2, 'followcursor', {})
 function viewport.vs_owns()
-  return vim.g.vsneo_viewport_owner == 'vs'
+  return viewport.owner
 end
 -- Keeps the current window's 'followcursor' in step with the owner flag.
 -- Called on every state push: reading a window option is cheap, and the
@@ -701,15 +705,18 @@ local function push()
   local w0 = -1
   if scroll_silent or quiet_top then
     w0 = -1
-  elseif viewport.native_owned() then
-    -- 'nofollowcursor': nvim's window moved only for a scroll command. Report
-    -- a topline Visual Studio has not set or heard yet, once.
-    local top = vim.fn.line('w0')
-    if top ~= vs_top then
-      vs_top = top
-      w0 = top - 1
+  elseif viewport.vs_owns() then
+    -- A topline Visual Studio has not set or heard yet, once. With
+    -- 'nofollowcursor' nvim's window moves only for a scroll command; without
+    -- it, only the pushes after a scroll command's key count (viewport.cmd).
+    if viewport.native or viewport.cmd then
+      local top = vim.fn.line('w0')
+      if top ~= vs_top then
+        vs_top = top
+        w0 = top - 1
+      end
     end
-  elseif not viewport.vs_owns() or viewport.cmd then
+  else
     w0 = vim.fn.line('w0') - 1
   end
   vim.rpcnotify(chan, 'vsneo_state',
@@ -799,17 +806,46 @@ do
   local z_scroll = { z = true, t = true, b = true, ['\r'] = true,
                      ['.'] = true, ['-'] = true, ['+'] = true, ['^'] = true }
   local after_z = false
+  -- Keys whose next key is an argument, not a command: fz, mz, 'z, "z, @z,
+  -- ]z, <C-w>z must not arm after_z, or the t, b, -, + or ^ typed next was
+  -- taken for a scroll command.
+  local takes_arg = {}
+  for _, k in ipairs({ 'f', 'F', 't', 'T', 'r', 'm', "'", '`', '"', '@', '[', ']', '<C-w>' }) do
+    takes_arg[vim.api.nvim_replace_termcodes(k, true, false, true)] = true
+  end
+  local argument = false
 
   -- Classifies one key, as on_key sees it, before nvim acts on it.
   local function note_scroll_key(key)
     local k = vim.api.nvim_get_mode().mode:sub(1, 1)
     if k ~= 'n' and k ~= 'v' and k ~= 'V' and k ~= '\22' then
-      viewport.cmd, after_z = false, false
+      viewport.cmd, after_z, argument = false, false, false
+      return
+    end
+    if argument then
+      viewport.cmd, after_z, argument = false, false, false
       return
     end
     viewport.cmd = scroll_keys[key] == true or (after_z and z_scroll[key] == true)
+    -- q takes a register only when it starts a recording.
+    argument = not after_z
+      and (takes_arg[key] == true or (key == 'q' and vim.fn.reg_recording() == ''))
     after_z = not after_z and key == 'z'
   end
+
+  -- Cancelling a search puts nvim's cursor and window back where they were.
+  -- No scroll key does that, so the restore is reported once: without it
+  -- Visual Studio re-placed the old line itself, centred or at an edge.
+  vim.api.nvim_create_autocmd('CmdlineLeave', {
+    group = group,
+    pattern = { '/', '?' },
+    callback = function()
+      if vim.v.event.abort and viewport.vs_owns() then
+        vs_top = nil
+        viewport.cmd = true
+      end
+    end,
+  })
 
   vim.on_key(function(key, typed)
     if typed ~= nil and typed ~= '' then quiet_top = false end   -- see quiet_top
@@ -1215,10 +1251,17 @@ _G.vsneo = {
     -- Not when Visual Studio owns the viewport: nvim's own window moves
     -- (j past its edge) are never reported then, so known_top is stale by
     -- design and Visual Studio's topline is the one that counts.
-    if known_top ~= nil and known_top > 0 and w0 ~= known_top and w0 ~= vs_top
-       and not viewport.vs_owns() then
-      vs_top = w0
-      return false
+    -- It still guards a scroll command there: with 'nofollowcursor' only one
+    -- moves nvim's window, and without it while viewport.cmd is set. vs_top
+    -- is left alone then - the command's push has yet to report this line,
+    -- and reports only a line that differs from vs_top.
+    if known_top ~= nil and known_top > 0 and w0 ~= known_top and w0 ~= vs_top then
+      if not viewport.vs_owns() then
+        vs_top = w0
+        return false
+      elseif viewport.native or viewport.cmd then
+        return false
+      end
     end
 
     local last = vim.fn.line('$')
@@ -3808,7 +3851,10 @@ local function send_scrolloff()
   -- 0 is truthy in Lua: `let g:vsneo_edge_jump = 0` must stay off.
   local v = vim.g.vsneo_edge_jump
   local edge_jump = (v == true or v == 1) and 1 or 0
-  local owner = viewport.vs_owns() and 1 or 0
+  -- The one place the owner flag is read: latched here, so the companion
+  -- changes mode in the same message that tells the extension.
+  viewport.owner = vim.g.vsneo_viewport_owner == 'vs'
+  local owner = viewport.owner and 1 or 0
   local key = value .. ':' .. edge_jump .. ':' .. owner
   if key == last_scrolloff then return end
   last_scrolloff = key

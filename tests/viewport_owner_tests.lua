@@ -66,10 +66,15 @@ if native then
   t.eq(vim.fn.line('.'), 90, 'native: the cursor stays on the caret')
   t.eq(pushed_w0(), -1, 'native: Visual Studio\'s own topline is not echoed')
 
+  -- the flag is latched where it is sent: both halves switch together
   vim.g.vsneo_viewport_owner = nil
+  pushed_w0()
+  t.eq(vim.wo.followcursor, false, 'native: the flag alone changes nothing until it is sent')
+  vim.cmd('doautocmd SourcePost')
   pushed_w0()
   t.eq(vim.wo.followcursor, true, 'native: clearing the flag restores followcursor')
   vim.g.vsneo_viewport_owner = 'vs'
+  vim.cmd('doautocmd SourcePost')
 else
   -- a motion, even one that scrolls nvim's window, reports no topline
   t.clear(h)
@@ -106,6 +111,41 @@ else
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
   keys('fz')
   t.eq(pushed_w0(), -1, 'owner vs: fz reports no topline')
+
+  -- ... and a z typed as an argument starts no z command: the - after mz is
+  -- a motion, not z-
+  vim.api.nvim_win_set_cursor(0, { 60, 0 })
+  for _, k in ipairs({ 'mz', "'z", '"z', 'fz' }) do
+    keys(k)
+    keys(k == '"z' and 'yl' or '<Esc>')
+    t.clear(h)
+    keys('-')
+    t.eq(pushed_w0(), -1, 'owner vs: - after ' .. k .. ' reports no topline')
+  end
+  -- a count does not hide the command
+  vim.api.nvim_win_set_cursor(0, { 70, 0 })
+  t.clear(h)
+  keys('3zt')
+  t.eq(pushed_w0(), vim.fn.line('w0') - 1, 'owner vs: 3zt reports the topline')
+
+  -- the topline Visual Studio sets itself is not echoed back, even with the
+  -- last key a scroll command (a wheel notch after <C-d>)
+  keys('<C-d>')
+  pushed_w0()
+  local line, top = vim.fn.line('.'), vim.fn.line('w0')
+  t.eq(vsneo.note_viewport(top + 2, vim.api.nvim_win_get_height(0), line + 4, 0, true, line, 0, top), true,
+    'owner vs: note_viewport after a scroll command should be accepted')
+  t.clear(h)
+  t.eq(pushed_w0(), -1, 'owner vs: Visual Studio\'s own topline is not echoed after a scroll command')
+
+  -- the flag is latched where it is sent: unset live, nothing changes until
+  -- the extension is told
+  vim.g.vsneo_viewport_owner = nil
+  keys('gg')
+  t.clear(h)
+  keys('G')
+  t.eq(pushed_w0(), -1, 'owner vs: the flag unset live still reports no topline')
+  vim.g.vsneo_viewport_owner = 'vs'
 
   -- visual mode: <C-d> extends the selection and reports the scroll
   t.clear(h)

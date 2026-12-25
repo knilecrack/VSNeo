@@ -444,15 +444,18 @@ local function push()
   local w0 = -1
   if scroll_silent or quiet_top then
     w0 = -1
-  elseif viewport.native_owned() then
-    -- 'nofollowcursor': nvim's window moved only for a scroll command. Report
-    -- a topline Visual Studio has not set or heard yet, once.
-    local top = vim.fn.line('w0')
-    if top ~= vs_top then
-      vs_top = top
-      w0 = top - 1
+  elseif viewport.vs_owns() then
+    -- A topline Visual Studio has not set or heard yet, once. With
+    -- 'nofollowcursor' nvim's window moves only for a scroll command; without
+    -- it, only the pushes after a scroll command's key count (viewport.cmd).
+    if viewport.native or viewport.cmd then
+      local top = vim.fn.line('w0')
+      if top ~= vs_top then
+        vs_top = top
+        w0 = top - 1
+      end
     end
-  elseif not viewport.vs_owns() or viewport.cmd then
+  else
     w0 = vim.fn.line('w0') - 1
   end
   vim.rpcnotify(chan, 'vsneo_state',
@@ -542,17 +545,46 @@ do
   local z_scroll = { z = true, t = true, b = true, ['\r'] = true,
                      ['.'] = true, ['-'] = true, ['+'] = true, ['^'] = true }
   local after_z = false
+  -- Keys whose next key is an argument, not a command: fz, mz, 'z, "z, @z,
+  -- ]z, <C-w>z must not arm after_z, or the t, b, -, + or ^ typed next was
+  -- taken for a scroll command.
+  local takes_arg = {}
+  for _, k in ipairs({ 'f', 'F', 't', 'T', 'r', 'm', "'", '`', '"', '@', '[', ']', '<C-w>' }) do
+    takes_arg[vim.api.nvim_replace_termcodes(k, true, false, true)] = true
+  end
+  local argument = false
 
   -- Classifies one key, as on_key sees it, before nvim acts on it.
   local function note_scroll_key(key)
     local k = vim.api.nvim_get_mode().mode:sub(1, 1)
     if k ~= 'n' and k ~= 'v' and k ~= 'V' and k ~= '\22' then
-      viewport.cmd, after_z = false, false
+      viewport.cmd, after_z, argument = false, false, false
+      return
+    end
+    if argument then
+      viewport.cmd, after_z, argument = false, false, false
       return
     end
     viewport.cmd = scroll_keys[key] == true or (after_z and z_scroll[key] == true)
+    -- q takes a register only when it starts a recording.
+    argument = not after_z
+      and (takes_arg[key] == true or (key == 'q' and vim.fn.reg_recording() == ''))
     after_z = not after_z and key == 'z'
   end
+
+  -- Cancelling a search puts nvim's cursor and window back where they were.
+  -- No scroll key does that, so the restore is reported once: without it
+  -- Visual Studio re-placed the old line itself, centred or at an edge.
+  vim.api.nvim_create_autocmd('CmdlineLeave', {
+    group = group,
+    pattern = { '/', '?' },
+    callback = function()
+      if vim.v.event.abort and viewport.vs_owns() then
+        vs_top = nil
+        viewport.cmd = true
+      end
+    end,
+  })
 
   vim.on_key(function(key, typed)
     if typed ~= nil and typed ~= '' then quiet_top = false end   -- see quiet_top

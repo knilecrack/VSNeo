@@ -55,6 +55,34 @@ public class SearchStateTests
     }
 
     [Fact]
+    public void A_new_count_redraws_even_when_the_matches_are_the_same()
+    {
+        int changes = 0;
+        var search = new SearchState();
+        search.MatchesChanged += () => changes++;
+
+        object[] args = MatchArgs(new long[] { 1, 2, 5 });
+        search.HandleSearchCount(new object[] { 2L, 9L, 0L });
+        search.HandleSearchMatches(args);
+        Assert.Equal(1, changes);
+
+        // Same count, same matches: nothing to redraw.
+        search.HandleSearchCount(new object[] { 2L, 9L, 0L });
+        search.HandleSearchMatches(args);
+        Assert.Equal(1, changes);
+
+        // An edit above the scanned range: more matches before it, same list.
+        search.HandleSearchCount(new object[] { 3L, 10L, 0L });
+        search.HandleSearchMatches(args);
+        Assert.Equal(2, changes);
+        Assert.Equal(3, search.MatchesBefore);
+
+        // Consumed: the next identical resend is quiet again.
+        search.HandleSearchMatches(args);
+        Assert.Equal(2, changes);
+    }
+
+    [Fact]
     public void Empty_matches_clear_the_count()
     {
         int changes = 0;

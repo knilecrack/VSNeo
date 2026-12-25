@@ -893,6 +893,12 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   index in the sorted match list the extension already holds, so it costs no
   round trip. Hidden in insert/replace; `vim.g.vsneo_search_count = false`
   turns it off (an optional fourth value on `vsneo_highlights`).
+  The buffer-wide part of that count (`vsneo_search_count`, a `searchcount()`
+  walk, ~38 ms on a 20k-line file) is the costliest step of a scan, so it is
+  cached per buffer state, pattern and anchor and skipped while the chip
+  cannot show (insert, replace, chip off); the skipped count is settled when
+  insert ends. The scan itself is one `matchbufline()` call over the window
+  plus a margin.
   `Editor/ScrollbarMarkTagger.cs` puts the same matches (one tick per line,
   only for the document nvim is searching in) and nvim's marks on Visual
   Studio's vertical scrollbar as `OverviewMarkTag`s; the colors are two

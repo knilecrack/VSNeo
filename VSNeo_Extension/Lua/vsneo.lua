@@ -751,9 +751,10 @@ end
 -- nothing"). Scheduled, so it reports the state after the key was
 -- processed; the extension drops a push that changes nothing, so the
 -- normal case costs one notification per Escape.
-local esc_key = vim.api.nvim_replace_termcodes('<Esc>', true, false, true)
-
+-- In a block, with esc_key: the main chunk is at Lua's 200-local limit.
 do
+  local esc_key = vim.api.nvim_replace_termcodes('<Esc>', true, false, true)
+
   -- The keys that scroll the window as their purpose (see viewport.vs_owns).
   -- on_key sees them after mapping, so a config's `<C-d>zz` counts too.
   local scroll_keys = {}

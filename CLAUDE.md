@@ -611,6 +611,13 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   `SendAmplifiedTopline` now tells nvim at once via `vsneo.set_topline`, which
   moves only the topline - never the cursor, which leads the lagging caret
   mid-repeat - and refuses one that would put the cursor off screen.
+  Opt-in experiment (`vim.g.vsneo_viewport_owner = 'vs'`, see
+  `docs/experiments.md`): Visual Studio alone moves the view. nvim reports a
+  topline only right after a scroll command (`viewport.cmd`, set per key from
+  `vim.on_key`), `ApplyScroll` takes it unguarded (`ScrollToNvimTop`), and
+  every other caret move is revealed by `ViewportSynchronizer.RevealCaret`
+  (scrolloff edge step, or centred past half a screen). The guards described
+  here are for the default two-owner mode only.
   Vertical `scrolloff` is user configuration, not a forced zero. The companion
   pushes its effective window-local value; follow-scroll recognition uses that
   offset and VS's laid-out lines check the padding. Half-screen edge

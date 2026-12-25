@@ -180,6 +180,22 @@ local scroll_silent = false
 -- set_topline, visual_select) or the user types a key, whose scroll is real.
 local quiet_top = false
 
+-- vim.g.vsneo_viewport_owner = 'vs' (experimental, issue 159): Visual Studio
+-- alone moves the view. nvim's window follows it one way (note_viewport) and
+-- its topline is reported only after a command whose whole point is to
+-- scroll - <C-d>/<C-u>/<C-f>/<C-b>/<C-e>/<C-y>, zz/zt/zb and friends, the
+-- page keys - flagged per key by viewport.cmd below. A motion that leaves the
+-- window (j at the edge, G, n) reports no topline: Visual Studio reveals the
+-- caret itself, with the 'scrolloff' padding, and centres a far jump.
+-- Read on every push; the extension hears it through vsneo_scrolloff
+-- (startup, :source).
+-- cmd: true from a scroll command's last key until the next key; pushes in
+-- between report the topline even when Visual Studio owns the viewport.
+local viewport = { cmd = false }
+function viewport.vs_owns()
+  return vim.g.vsneo_viewport_owner == 'vs'
+end
+
 -- The first visible line (1-based) Visual Studio last put nvim's window at
 -- (set_cursor, set_topline, note_viewport). note_viewport's topline guard
 -- accepts it beside the one Visual Studio last heard reported: the report of

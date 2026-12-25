@@ -440,7 +440,8 @@ local function push()
   -- col is already a 0-based byte offset, which is what ColumnMapper wants.
   -- line('w0') is the first visible line: zz, zt, zb and <C-e> move only
   -- this and never the cursor, so without it they are invisible.
-  local w0 = (scroll_silent or quiet_top) and -1 or (vim.fn.line('w0') - 1)
+  local w0 = (scroll_silent or quiet_top or (viewport.vs_owns() and not viewport.cmd))
+    and -1 or (vim.fn.line('w0') - 1)
   vim.rpcnotify(chan, 'vsneo_state',
     m, pos[1] - 1, pos[2], w0, aline, acol, to_eol, syn)
 end
@@ -514,10 +515,37 @@ end
 -- processed; the extension drops a push that changes nothing, so the
 -- normal case costs one notification per Escape.
 local esc_key = vim.api.nvim_replace_termcodes('<Esc>', true, false, true)
-vim.on_key(function(key, typed)
-  if typed ~= nil and typed ~= '' then quiet_top = false end   -- see quiet_top
-  if key == esc_key then vim.schedule(push) end
-end, vim.api.nvim_create_namespace('vsneo_esc_push'))
+
+do
+  -- The keys that scroll the window as their purpose (see viewport.vs_owns).
+  -- on_key sees them after mapping, so a config's `<C-d>zz` counts too.
+  local scroll_keys = {}
+  for _, k in ipairs({ '<C-d>', '<C-u>', '<C-f>', '<C-b>', '<C-e>', '<C-y>',
+                       '<PageUp>', '<PageDown>', '<S-Up>', '<S-Down>' }) do
+    scroll_keys[vim.api.nvim_replace_termcodes(k, true, false, true)] = true
+  end
+  -- After z: zz zt zb, z<CR> z. z-, z+ z^.
+  local z_scroll = { z = true, t = true, b = true, ['\r'] = true,
+                     ['.'] = true, ['-'] = true, ['+'] = true, ['^'] = true }
+  local after_z = false
+
+  -- Classifies one key, as on_key sees it, before nvim acts on it.
+  local function note_scroll_key(key)
+    local k = vim.api.nvim_get_mode().mode:sub(1, 1)
+    if k ~= 'n' and k ~= 'v' and k ~= 'V' and k ~= '\22' then
+      viewport.cmd, after_z = false, false
+      return
+    end
+    viewport.cmd = scroll_keys[key] == true or (after_z and z_scroll[key] == true)
+    after_z = not after_z and key == 'z'
+  end
+
+  vim.on_key(function(key, typed)
+    if typed ~= nil and typed ~= '' then quiet_top = false end   -- see quiet_top
+    note_scroll_key(key)
+    if key == esc_key then vim.schedule(push) end
+  end, vim.api.nvim_create_namespace('vsneo_esc_push'))
+end
 
 push()
 

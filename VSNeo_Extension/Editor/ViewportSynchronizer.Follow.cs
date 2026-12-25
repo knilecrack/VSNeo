@@ -206,6 +206,103 @@ internal sealed partial class ViewportSynchronizer
     }
 
     /// <summary>
+    /// Visual Studio owns the viewport (vim.g.vsneo_viewport_owner = 'vs'):
+    /// brings the caret, just moved to <paramref name="toLine"/>, on screen
+    /// the way Vim would, without nvim telling it where. Already on screen
+    /// with its 'scrolloff' padding: nothing. Off screen or in the padding by
+    /// up to half a screen: scroll just far enough (SmoothScroller.EdgeStep,
+    /// the same step a j past the edge takes, padding included). Further:
+    /// centre it, as nvim does for a jump that far. Counts screen rows, so a
+    /// collapsed region is one.
+    ///
+    /// Under a glide only the edge step runs, against the glide's target: a
+    /// scroll command's glide already holds the caret, and a held j retargets
+    /// its own edge glide. Under a wheel glide nothing does - its landing
+    /// brings a moved caret on screen. <paramref name="fromLine"/> is the line
+    /// the caret left, -1 when unknown. UI thread.
+    /// </summary>
+    internal void RevealCaret(IWpfTextView view, int fromLine, int toLine)
+    {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        if (SmoothScroller.IsWheeling(view))
+        {
+            return;
+        }
+
+        if (SmoothScroller.IsAnimating(view))
+        {
+            if (state != null && fromLine >= 0 && toLine != fromLine)
+            {
+                int glideRows = HeightInRows(view);
+                int glidePad = Math.Max(0, Math.Min(state.Scrolloff, (glideRows - 1) / 2));
+                SmoothScroller.For(view).EdgeStep(toLine, glidePad, toLine > fromLine);
+            }
+
+            return;
+        }
+
+        var lines = view.TextViewLines;
+        if (state == null || view.IsClosed || view.InLayout || lines == null || lines.Count == 0
+            || lines.FormattedSpan.Snapshot != view.TextSnapshot)
+        {
+            view.Caret.EnsureVisible();
+            return;
+        }
+
+        int first = FirstFullyVisibleLine(lines);
+        int last = LastFullyVisibleLine(lines);
+        int rows = HeightInRows(view);
+        int pad = Math.Max(0, Math.Min(state.Scrolloff, (rows - 1) / 2));
+        int half = Math.Max(1, rows / 2);
+
+        // Rows between the caret and the nearer edge, past it (positive) or
+        // inside it (zero or negative): a fold between them is one row.
+        bool below = toLine > last || (toLine >= first && 2 * toLine > first + last);
+        int beyond = below
+            ? FoldsIn(view, last, toLine).RowsBetween(last, toLine)
+            : FoldsIn(view, toLine, first).RowsBetween(toLine, first);
+
+        if (beyond <= half)
+        {
+            // Covers "already padded" too: EdgeStep moves nothing then.
+            var result = SmoothScroller.For(view).EdgeStep(toLine, pad, below);
+            if (result != SmoothScroller.EdgeStepResult.Glide)
+            {
+                view.Caret.EnsureVisible();   // long lines: the column
+            }
+
+            return;
+        }
+
+        var snapshot = view.TextSnapshot;
+        int top = FoldsIn(view, Math.Max(0, toLine - rows), toLine).LineRowsAbove(toLine, half);
+        Infrastructure.Log.Key("viewport: revealing caret line " + toLine + ", centred at top " + top);
+        Volatile.Write(ref _captureStale, 1);
+        if (!SmoothScroller.For(view).ScrollTo(top))
+        {
+            view.DisplayTextLineContainingBufferPosition(
+                snapshot.GetLineFromLineNumber(top).Start, 0.0, ViewRelativePosition.Top);
+            view.Caret.EnsureVisible();
+        }
+    }
+
+    /// <summary>The last line wholly on screen; see FirstFullyVisibleLine.</summary>
+    private static int LastFullyVisibleLine(ITextViewLineCollection lines)
+    {
+        int found = -1;
+        foreach (var line in lines)
+        {
+            if (line.VisibilityState == VisibilityState.FullyVisible)
+            {
+                found = line.End.GetContainingLine().LineNumber;
+            }
+        }
+
+        return found >= 0 ? found : lines.LastVisibleLine.End.GetContainingLine().LineNumber;
+    }
+
+    /// <summary>
     /// A move to the bottom edge leaves the first line cut off, and the
     /// layout capture reads that partial line as the topline: sent through
     /// note_viewport, it put nvim's cursor one row outside its window, which

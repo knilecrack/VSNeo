@@ -1,7 +1,9 @@
 using System;
 using System.Threading;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Editor;
+using Microsoft.VisualStudio.Text.Formatting;
 
 namespace VSNeo_Extension.Editor;
 
@@ -130,6 +132,16 @@ internal sealed partial class ViewportSynchronizer
 
         var lines = view.TextViewLines;
 
+        // Visual Studio owns the viewport: nvim reports a topline only after
+        // a scroll command the user typed, never to follow its cursor, so
+        // none of the guards below - each one telling a stale, echoed or
+        // follow-only report from a real scroll - has anything to tell apart.
+        if (VSNeo_ExtensionPackage.Session?.State.ViewportOwnedByVs == true)
+        {
+            ScrollToNvimTop(view, lines, snapshot, topLine);
+            return;
+        }
+
         // Past nvim's end, its small topline reports are the clamp snapping
         // the view back after a wheel tick. A larger step is a deliberate
         // scroll (zz, zt/zb away from the edge, or a jump), not that clamp.
@@ -249,5 +261,35 @@ internal sealed partial class ViewportSynchronizer
         {
             SendAmplifiedTopline(view, topLine);
         }
+    }
+
+    /// <summary>
+    /// A scroll command's topline, applied as it is (Visual Studio owns the
+    /// viewport; see ApplyScroll). Animated like nvim's scrolls otherwise are.
+    /// UI thread.
+    /// </summary>
+    private void ScrollToNvimTop(
+        IWpfTextView view, ITextViewLineCollection? lines, ITextSnapshot snapshot, int topLine)
+    {
+        Infrastructure.Log.Key("scroll: nvim top " + topLine + " (scroll command, Visual Studio owns the viewport)");
+        // Every push after the command carries it (the cursor move, the
+        // window scroll): already there, or already on the way.
+        var scroller = SmoothScroller.For(view);
+        if (SmoothScroller.IsAnimating(view)
+            ? scroller.IsHeadedFor(topLine)
+            : FirstFullyVisibleLine(lines) == topLine)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _captureStale, 1);
+        _sentTop = topLine;
+        if (scroller.ScrollTo(topLine))
+        {
+            return;
+        }
+
+        view.DisplayTextLineContainingBufferPosition(
+            snapshot.GetLineFromLineNumber(topLine).Start, 0.0, ViewRelativePosition.Top);
     }
 }

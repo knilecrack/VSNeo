@@ -372,7 +372,11 @@ _G.vsneo = {
     -- heard (known_top) or last put it (vs_top). Dropped once: the line then
     -- counts as known, so a scroll no push reports cannot refuse forever.
     local w0 = vim.fn.line('w0')
-    if known_top ~= nil and known_top > 0 and w0 ~= known_top and w0 ~= vs_top then
+    -- Not when Visual Studio owns the viewport: nvim's own window moves
+    -- (j past its edge) are never reported then, so known_top is stale by
+    -- design and Visual Studio's topline is the one that counts.
+    if known_top ~= nil and known_top > 0 and w0 ~= known_top and w0 ~= vs_top
+       and not viewport.vs_owns() then
       vs_top = w0
       return false
     end

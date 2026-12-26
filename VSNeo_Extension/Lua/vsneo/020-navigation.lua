@@ -357,7 +357,9 @@ _G.vsneo = {
     -- instead, below: the cursor is clamped into the window, so H/M/L and
     -- the next motion work on what is on screen. 'away' is not 'deferred':
     -- the extension re-sends on its own once the caret is visible again.
-    if not caret_visible then
+    -- With 'nofollowcursor' (viewport.native) nvim's cursor can stay on the
+    -- caret wherever the window is: both are placed exactly, below.
+    if not caret_visible and not viewport.native_owned() then
       local v = vim.g.vsneo_wheel_moves_cursor
       if not (v == true or v == 1) then return 'away' end
     end
@@ -372,9 +374,20 @@ _G.vsneo = {
     -- heard (known_top) or last put it (vs_top). Dropped once: the line then
     -- counts as known, so a scroll no push reports cannot refuse forever.
     local w0 = vim.fn.line('w0')
+    -- Not when Visual Studio owns the viewport: nvim's own window moves
+    -- (j past its edge) are never reported then, so known_top is stale by
+    -- design and Visual Studio's topline is the one that counts.
+    -- It still guards a scroll command there: with 'nofollowcursor' only one
+    -- moves nvim's window, and without it while viewport.cmd is set. vs_top
+    -- is left alone then - the command's push has yet to report this line,
+    -- and reports only a line that differs from vs_top.
     if known_top ~= nil and known_top > 0 and w0 ~= known_top and w0 ~= vs_top then
-      vs_top = w0
-      return false
+      if not viewport.vs_owns() then
+        vs_top = w0
+        return false
+      elseif viewport.native or viewport.cmd then
+        return false
+      end
     end
 
     local last = vim.fn.line('$')
@@ -392,7 +405,7 @@ _G.vsneo = {
     if k == 'n' then so = math.min(vim.wo.scrolloff, math.floor((height - 1) / 2)) end
 
     local row = caretline
-    if not caret_visible or so > 0 then
+    if (not caret_visible or so > 0) and not viewport.native_owned() then
       -- The window's extent in rows: a closed fold is one row, so
       -- 'topline + height - 1' put the bottom edge short of the truth whenever
       -- a fold was on screen, and the clamp dropped nvim's cursor on a line in

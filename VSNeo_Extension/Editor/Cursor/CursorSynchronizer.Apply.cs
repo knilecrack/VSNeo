@@ -361,27 +361,42 @@ internal sealed partial class CursorSynchronizer
                 bool wasAway = IsOffScreen(view, view.Caret.Position.BufferPosition);
                 view.Caret.MoveTo(target);
 
-                // The view had been scrolled away from the caret, and a key
-                // moved it: back to the window nvim kept around its cursor,
-                // the last one the caret was seen in. EnsureVisible alone put
-                // the caret on the nearest edge of wherever the wheel went.
-                // No edge step then: the view is not at an edge of anything.
-                if (wasAway && ViewportSynchronizer.Instance?.ReturnToNvimWindow(view, toLine) == true)
+                // Visual Studio owns the viewport: it alone decides how far to
+                // scroll for this move (no ReturnToNvimWindow: nvim's window
+                // is only ever a copy of the view).
+                if (VSNeo_ExtensionPackage.Session?.State.ViewportOwnedByVs == true)
                 {
-                    fromLine = -1;
+                    ViewportSynchronizer.Instance?.RevealCaret(view, fromLine, toLine);
                 }
+                else
+                {
+                    // The view had been scrolled away from the caret, and a key
+                    // moved it: back to the window nvim kept around its cursor,
+                    // the last one the caret was seen in. EnsureVisible alone put
+                    // the caret on the nearest edge of wherever the wheel went.
+                    // No edge step then: the view is not at an edge of anything.
+                    if (wasAway && ViewportSynchronizer.Instance?.ReturnToNvimWindow(view, toLine) == true)
+                    {
+                        fromLine = -1;
+                    }
 
-                // Not while a smooth scroll is under way: it is headed for
-                // nvim's window, which always contains nvim's cursor, and
-                // an instant EnsureVisible mid-flight would yank the view
-                // to the caret and then back into the animation.
-                // An edge step glides (and retargets a running glide), so
-                // it runs either way; EnsureVisible only at rest.
-                if ((fromLine < 0 || !KeepScrollPadding(view, fromLine, toLine))
-                    && !SmoothScroller.IsAnimating(view))
-                {
-                    view.Caret.EnsureVisible();
+                    // Not while a smooth scroll is under way: it is headed for
+                    // nvim's window, which always contains nvim's cursor, and
+                    // an instant EnsureVisible mid-flight would yank the view
+                    // to the caret and then back into the animation.
+                    // An edge step glides (and retargets a running glide), so
+                    // it runs either way; EnsureVisible only at rest.
+                    if ((fromLine < 0 || !KeepScrollPadding(view, fromLine, toLine))
+                        && !SmoothScroller.IsAnimating(view))
+                    {
+                        view.Caret.EnsureVisible();
+                    }
                 }
+            }
+            else if (_afterEdit && IsOffScreen(view, target)
+                && VSNeo_ExtensionPackage.Session?.State.ViewportOwnedByVs == true)
+            {
+                ViewportSynchronizer.Instance?.RevealCaret(view, -1, toLine);
             }
             else if (_afterEdit && IsOffScreen(view, target))
             {

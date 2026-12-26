@@ -154,6 +154,52 @@ floor. Worth revisiting then, along with the macro rewrite: 0.13's
 byte-for-byte check fails (safely) for a macro through a jump label, and
 the atoms' `lhs` includes exactly those keys.
 
+## Visual Studio as the only viewport owner
+
+**Today.** Both sides move the view. Visual Studio sends its topline to
+nvim (`note_viewport`, after a 40 ms debounce) and nvim sends its own back
+in every state push, including the scrolls it makes only to keep its cursor
+in its window. Keeping the two from fighting is most of
+`ViewportSynchronizer` and the companion's viewport code: an echo ring,
+stale-capture marks, `scroll_silent`/`quiet_top`, a known-topline guard,
+past-the-end suspension, follow-scroll recognition, edge-jump guards. Every
+scroll fix so far (#79, #146, #155, #161) closed one race between them, and
+issue 159 (the view jumping back during a wheel scroll) was still open
+after 1.9.1.
+
+**The change.** `vim.g.vsneo_viewport_owner = 'vs'` (opt-in, see
+`docs/options.md`): vscode-neovim's split. nvim's window follows Visual
+Studio one way. nvim reports a topline only right after a scroll command
+(the companion flags them per key from `vim.on_key`, so counts and user
+mappings count), and the extension applies that report with none of the
+guards (`ScrollToNvimTop`). Every other caret move is revealed by Visual
+Studio (`ViewportSynchronizer.RevealCaret`): the `'scrolloff'` edge step
+`j` already uses, or centring past half a screen. vscode-neovim goes one
+step further and runs `<C-d>`/`zz`/`H`/`M`/`L` as editor commands; here nvim
+still runs them, so counts, `'scroll'` and the cursor's landing stay Vim's,
+and only the resulting topline travels.
+
+**What to find out.** Whether issue 159's reporter (and the maintainer's
+own use) sees the jitter go away; whether `H`/`M`/`L` or a scroll command
+typed within 40 ms of an edge scroll ever acts on a stale window (nvim's
+window catches up through the debounced capture); how far jumps feel
+centred by Visual Studio rather than placed by nvim. If it holds up, make
+it the default and delete the two-owner guards - the payoff is the code,
+not the flag.
+
+**Neovim's side, `'followcursor'`.** The key list is a guess at which
+toplines are real scrolls. A Neovim patch (December 2026, proposed
+upstream) removes the guess: the window option `'followcursor'`, on by
+default; with `'nofollowcursor'` moving the cursor never scrolls the window,
+only scroll commands, the mouse, a resize and `winrestview()` do, and the
+cursor may sit outside the window. The companion detects the option
+(`viewport.native`) and, while Visual Studio owns the viewport, turns it off,
+reports every topline Visual Studio did not set itself (`vs_top`), and lets
+`note_viewport` place the window and the cursor exactly instead of
+clamping the cursor or answering `'away'`. Without the option the key list
+stays the fallback. Upstream already lets a `'cursorbind'` cursor sit off
+screen, which is the precedent the patch leans on.
+
 ## Considered and rejected
 
 Kept here so the reasoning is not lost.

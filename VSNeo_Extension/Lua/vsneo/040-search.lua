@@ -362,7 +362,9 @@ end
 -- typing pause rescans), never with the chip off, and not again for the
 -- same buffer state, pattern and anchor. A skipped count is owed
 -- (search_count.stale) and settled when insert or replace ends.
--- cache: { buf, changedtick, pattern, first, before, total, incomplete }.
+-- cache: { buf, changedtick, pattern, first, before, total, incomplete, case }.
+-- case is 'ignorecase' and 'smartcase': they change the count without
+-- moving the changedtick.
 -- One table, not three locals: the companion's main chunk is near Lua's
 -- 200-local limit.
 local search_count = { cache = nil, stale = false }
@@ -382,7 +384,9 @@ function search_count.send(buf, pattern, first)
   search_count.stale = false
   local tick = vim.api.nvim_buf_get_changedtick(buf)
   local c = search_count.cache
-  if not (c and c[1] == buf and c[2] == tick and c[3] == pattern and c[4] == first) then
+  local case = (vim.o.ignorecase and 1 or 0) + (vim.o.smartcase and 2 or 0)
+  if not (c and c[1] == buf and c[2] == tick and c[3] == pattern and c[4] == first
+          and c[8] == case) then
     local before, total, incomplete = 0, -1, 0
     local okc, sc = pcall(vim.fn.searchcount, {
       recompute = 1, maxcount = 0, timeout = 50, pattern = pattern, pos = { first, 1, 0 },
@@ -392,7 +396,7 @@ function search_count.send(buf, pattern, first)
       total = sc.total
       incomplete = sc.incomplete or 0
     end
-    c = { buf, tick, pattern, first, before, total, incomplete }
+    c = { buf, tick, pattern, first, before, total, incomplete, case }
     search_count.cache = c
   end
   if c[6] < 0 then return end   -- searchcount failed: the extension keeps its own
@@ -455,13 +459,29 @@ local function send_search_matches(force, pattern_override)
   -- One native call for the whole range. The old loop crossed the Vimscript
   -- bridge once per match (matchstrpos), about 2.4x slower on a busy range.
   -- matchbufline matches against the whole line, so ^, \< and \zs keep
-  -- their context, and it steps past empty matches itself.
-  local ok_m, found = pcall(vim.fn.matchbufline, buf, with_smartcase(pattern), first, last)
+  -- their context.
+  local scan_pattern = with_smartcase(pattern)
+  local ok_m, found = pcall(vim.fn.matchbufline, buf, scan_pattern, first, last)
   if not ok_m then return end
   for _, m in ipairs(found) do
     -- 0-based line, 0-based byte columns: ColumnMapper on the C# side
     -- expects exactly this.
     matches[#matches + 1] = { m.lnum - 1, m.byteidx, m.byteidx + #m.text }
+    if #m.text == 0 then
+      -- matchbufline gives up on a line at its first empty match (foo\|^,
+      -- x*, foo\zs), so the rest of that line is matched one at a time.
+      -- matchstrpos with a count of 1 keeps anchors against the whole
+      -- line; an empty match must advance or the loop never ends.
+      local line = vim.api.nvim_buf_get_lines(buf, m.lnum - 1, m.lnum, false)[1] or ''
+      local offset = m.byteidx + 1
+      while offset <= #line and #matches < max_matches do
+        local r = vim.fn.matchstrpos(line, scan_pattern, offset, 1)
+        local s, e = r[2], r[3]
+        if s < 0 then break end
+        matches[#matches + 1] = { m.lnum - 1, s, e }
+        offset = e == s and (e + 1) or e
+      end
+    end
     if #matches >= max_matches then break end
   end
 

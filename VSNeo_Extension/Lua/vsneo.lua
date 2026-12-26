@@ -2347,6 +2347,63 @@ local function with_smartcase(pattern)
   return pattern
 end
 
+-- The [n/N] chip's numbers. The scan above covers the window plus a margin,
+-- but the chip is about the whole buffer: it used to say [1/240] in a
+-- 5000-line file and drift once scrolled. searchcount walks the buffer
+-- natively (bounded by the timeout, so a huge file reports a floor rather
+-- than stalling the main loop) and, anchored at the scan's first line, says
+-- how many matches precede it; the extension adds the index within the
+-- scanned list. Sent before the matches, so the count is in place when
+-- their arrival triggers the redraw.
+--
+-- That walk is the costliest thing a scan does - about 38 ms on a
+-- 20,000-line file with a common word - on the loop that also handles the
+-- next key. So it runs only when its answer can be seen and has changed:
+-- never while typing (the chip is hidden in insert and replace, and every
+-- typing pause rescans), never with the chip off, and not again for the
+-- same buffer state, pattern and anchor. A skipped count is owed
+-- (search_count.stale) and settled when insert or replace ends.
+-- cache: { buf, changedtick, pattern, first, before, total, incomplete, case }.
+-- case is 'ignorecase' and 'smartcase': they change the count without
+-- moving the changedtick.
+-- One table, not three locals: the companion's main chunk is near Lua's
+-- 200-local limit.
+local search_count = { cache = nil, stale = false }
+
+function search_count.wanted()
+  local c = vim.g.vsneo_search_count
+  if c == false or c == 0 then return false end
+  local k = vim.api.nvim_get_mode().mode:sub(1, 1)
+  return k ~= 'i' and k ~= 'R'
+end
+
+function search_count.send(buf, pattern, first)
+  if not search_count.wanted() then
+    search_count.stale = true
+    return
+  end
+  search_count.stale = false
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+  local c = search_count.cache
+  local case = (vim.o.ignorecase and 1 or 0) + (vim.o.smartcase and 2 or 0)
+  if not (c and c[1] == buf and c[2] == tick and c[3] == pattern and c[4] == first
+          and c[8] == case) then
+    local before, total, incomplete = 0, -1, 0
+    local okc, sc = pcall(vim.fn.searchcount, {
+      recompute = 1, maxcount = 0, timeout = 50, pattern = pattern, pos = { first, 1, 0 },
+    })
+    if okc and type(sc) == 'table' and sc.total then
+      before = (sc.current or 0) - (sc.exact_match or 0)
+      total = sc.total
+      incomplete = sc.incomplete or 0
+    end
+    c = { buf, tick, pattern, first, before, total, incomplete, case }
+    search_count.cache = c
+  end
+  if c[6] < 0 then return end   -- searchcount failed: the extension keeps its own
+  vim.rpcnotify(chan, 'vsneo_search_count', c[5], c[6], c[7])
+end
+
 local function send_search_matches(force, pattern_override)
   local pattern
   if pattern_override ~= nil then
@@ -2394,58 +2451,42 @@ local function send_search_matches(force, pattern_override)
   end
 
   last_search_range = { buf, first, last }
-  local lines = vim.api.nvim_buf_get_lines(buf, first - 1, last, false)
   local matches = {}
-
-  local scan_pattern = with_smartcase(pattern)
 
   -- Hard cap: a one-character pattern in a big file is one match per
   -- character, and the whole list travels in a single msgpack frame.
   local max_matches = 5000
 
-  for i, line in ipairs(lines) do
-    local offset = 0
-    while offset <= #line do
-      -- matchstrpos, not vim.regex:match_str. match_str's extra start
-      -- argument is silently ignored by the C binding, so it returns the
-      -- first match in the line on every iteration, offset never advances,
-      -- and the loop wedges nvim's single-threaded main loop - the
-      -- "extension dies after a / search" hang. matchstrpos takes a real
-      -- byte offset, and the count argument (1) is what makes anchors hold
-      -- against the whole line: without it Vim treats the string as
-      -- starting at offset, so ^ and \< matched at every restart - /^x on
-      -- xxx highlighted all three.
-      local m = vim.fn.matchstrpos(line, scan_pattern, offset, 1)
-      local s, e = m[2], m[3]
-      if s < 0 then break end
-      -- 0-based line, 0-based byte columns: ColumnMapper on the C# side
-      -- expects exactly this.
-      table.insert(matches, { first + i - 2, s, e })
-      -- An empty match (for example ^) must advance or the loop never ends.
-      offset = e == s and (e + 1) or e
-      if #matches >= max_matches then break end
+  -- One native call for the whole range. The old loop crossed the Vimscript
+  -- bridge once per match (matchstrpos), about 2.4x slower on a busy range.
+  -- matchbufline matches against the whole line, so ^, \< and \zs keep
+  -- their context.
+  local scan_pattern = with_smartcase(pattern)
+  local ok_m, found = pcall(vim.fn.matchbufline, buf, scan_pattern, first, last)
+  if not ok_m then return end
+  for _, m in ipairs(found) do
+    -- 0-based line, 0-based byte columns: ColumnMapper on the C# side
+    -- expects exactly this.
+    matches[#matches + 1] = { m.lnum - 1, m.byteidx, m.byteidx + #m.text }
+    if #m.text == 0 then
+      -- matchbufline gives up on a line at its first empty match (foo\|^,
+      -- x*, foo\zs), so the rest of that line is matched one at a time.
+      -- matchstrpos with a count of 1 keeps anchors against the whole
+      -- line; an empty match must advance or the loop never ends.
+      local line = vim.api.nvim_buf_get_lines(buf, m.lnum - 1, m.lnum, false)[1] or ''
+      local offset = m.byteidx + 1
+      while offset <= #line and #matches < max_matches do
+        local r = vim.fn.matchstrpos(line, scan_pattern, offset, 1)
+        local s, e = r[2], r[3]
+        if s < 0 then break end
+        matches[#matches + 1] = { m.lnum - 1, s, e }
+        offset = e == s and (e + 1) or e
+      end
     end
     if #matches >= max_matches then break end
   end
 
-  -- The scan above covers the window plus a margin, but the [n/N] chip is
-  -- about the whole buffer: it used to say [1/240] in a 5000-line file and
-  -- drift once scrolled. searchcount walks the buffer natively (bounded by
-  -- the timeout, so a huge file reports a floor rather than stalling the
-  -- main loop) and, anchored at the scan's first line, says how many
-  -- matches precede it; the extension adds the index within the scanned
-  -- list. Sent before the matches, so the count is in place when their
-  -- arrival triggers the redraw.
-  local before, total, incomplete = 0, #matches, 0
-  local okc, sc = pcall(vim.fn.searchcount, {
-    recompute = 1, maxcount = 0, timeout = 50, pattern = pattern, pos = { first, 1, 0 },
-  })
-  if okc and type(sc) == 'table' and sc.total then
-    before = (sc.current or 0) - (sc.exact_match or 0)
-    total = sc.total
-    incomplete = sc.incomplete or 0
-  end
-  vim.rpcnotify(chan, 'vsneo_search_count', before, total, incomplete)
+  search_count.send(buf, pattern, first)
   vim.rpcnotify(chan, 'vsneo_search_matches', matches)
 end
 
@@ -2468,15 +2509,18 @@ vim.api.nvim_create_autocmd('CmdlineLeave', {
 -- clears Visual Studio's highlights. The search register is watched the same
 -- way: :let @/ = ... (a "* without moving" mapping) changes the pattern with
 -- no motion either, and the ':' hook was its only rescan.
-local hlsearch_seen, pattern_seen = vim.v.hlsearch, vim.fn.getreg('/')
-vim.on_key(function()
-  schedule_search_scan('hlsearch', 0, function()
-    local hl, pat = vim.v.hlsearch, vim.fn.getreg('/')
-    if hl == hlsearch_seen and pat == pattern_seen then return end
-    hlsearch_seen, pattern_seen = hl, pat
-    send_search_matches(false)
-  end)
-end, vim.api.nvim_create_namespace('vsneo_hlsearch'))
+-- In a block: the main chunk is at Lua's 200-local limit.
+do
+  local hlsearch_seen, pattern_seen = vim.v.hlsearch, vim.fn.getreg('/')
+  vim.on_key(function()
+    schedule_search_scan('hlsearch', 0, function()
+      local hl, pat = vim.v.hlsearch, vim.fn.getreg('/')
+      if hl == hlsearch_seen and pat == pattern_seen then return end
+      hlsearch_seen, pattern_seen = hl, pat
+      send_search_matches(false)
+    end)
+  end, vim.api.nvim_create_namespace('vsneo_hlsearch'))
+end
 
 -- While the search is being typed. CmdlineChanged fires per keystroke, which
 -- CursorMoved does not: incsearch jumps the text cursor but the autocmd stays
@@ -2519,6 +2563,31 @@ vim.api.nvim_create_autocmd('WinScrolled', {
   group = group,
   callback = function()
     schedule_search_scan('scrolled', 30, function() send_search_matches(false) end)
+  end,
+})
+
+-- The count a typing session skipped (search_count.send) is settled once
+-- the chip can show again: insert or replace left, or the chip switched on
+-- by a :source. The rescan is forced, so the matches go along and the chip
+-- redraws with them.
+vim.api.nvim_create_autocmd('ModeChanged', {
+  group = group,
+  pattern = { 'i*:*', 'R*:*' },
+  callback = function()
+    if not search_count.stale then return end
+    schedule_search_scan('count', 0, function()
+      if search_count.stale and search_count.wanted() then send_search_matches(true) end
+    end)
+  end,
+})
+vim.api.nvim_create_autocmd('SourcePost', {
+  group = group,
+  callback = function()
+    if search_count.stale then
+      schedule_search_scan('count', 0, function()
+        if search_count.stale and search_count.wanted() then send_search_matches(true) end
+      end)
+    end
   end,
 })
 

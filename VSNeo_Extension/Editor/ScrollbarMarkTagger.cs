@@ -239,13 +239,50 @@ internal sealed class ScrollbarMarkTagger : ITagger<OverviewMarkTag>, IDisposabl
             yield break;
         }
 
-        foreach (var tag in tags)
+        // Sorted by start (Build), and every tag is one line's extent, so
+        // ends ascend too: each requested span needs only the tags from the
+        // first one ending at or after it to the last one starting before its
+        // end. The overview margin asks per visible stretch; walking every
+        // tag for each request made a busy file's scrollbar O(spans x tags).
+        // next: a tag touching two requested spans is still returned once.
+        int next = 0;
+        foreach (var span in spans)
         {
-            if (spans.IntersectsWith(tag.Span))
+            for (int i = Math.Max(next, FirstEndingAtOrAfter(tags, span.Start.Position)); i < tags.Count; i++)
             {
-                yield return tag;
+                var tag = tags[i];
+                if (tag.Span.Start.Position > span.End.Position)
+                {
+                    break;
+                }
+
+                if (tag.Span.IntersectsWith(span))
+                {
+                    next = i + 1;
+                    yield return tag;
+                }
             }
         }
+    }
+
+    /// <summary>Index of the first tag whose span ends at or after <paramref name="position"/>.</summary>
+    private static int FirstEndingAtOrAfter(List<ITagSpan<OverviewMarkTag>> tags, int position)
+    {
+        int lo = 0, hi = tags.Count;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >> 1;
+            if (tags[mid].Span.End.Position < position)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return lo;
     }
 
     private List<ITagSpan<OverviewMarkTag>> Build(ITextSnapshot snapshot)
@@ -297,6 +334,10 @@ internal sealed class ScrollbarMarkTagger : ITagger<OverviewMarkTag>, IDisposabl
 
             tags.Add(new TagSpan<OverviewMarkTag>(snapshot.GetLineFromLineNumber(mark.Line).Extent, MarkTag));
         }
+
+        // The search ticks and the marks are each sorted by line; GetTags
+        // binary-searches the merged list.
+        tags.Sort((a, b) => a.Span.Start.Position.CompareTo(b.Span.Start.Position));
 
         _hadSearch = anySearch;
         _builtFor = snapshot;

@@ -6,16 +6,30 @@ using System.Windows.Media;
 
 namespace VSNeo_Extension.Editor;
 
-// Shaped numbers, cached: the glyph cache and its key, and the caret-line variant.
+// Shaped numbers, cached: the glyph cache and its key.
 internal sealed partial class RelativeLineNumberMargin
 {
     // One shaped glyph run per displayed number and font configuration,
     // shared by every margin: the per-repaint cost is a dictionary lookup
-    // and a DrawText per visible line. It used to be per margin, so every
+    // and a DrawGlyphRun per visible line. It used to be per margin, so every
     // document opened (and every zoom step back and forth) re-shaped the
     // whole screenful from scratch. UI thread only, like every margin.
-    private static readonly Dictionary<GlyphKey, FormattedText> Glyphs =
-        new Dictionary<GlyphKey, FormattedText>();
+    //
+    // A GlyphRun, not a FormattedText: DrawText re-runs WPF's text formatter
+    // on every call, cached FormattedText or not, and with relative numbers
+    // every caret-line change redraws every visible line. DrawGlyphRun blits
+    // already-shaped glyphs. The brush is applied at draw time, so the caret
+    // line's color needs no cache entry of its own.
+    private static readonly Dictionary<GlyphKey, NumberGlyph> Glyphs =
+        new Dictionary<GlyphKey, NumberGlyph>();
+
+    private sealed class NumberGlyph
+    {
+        public GlyphRun? Run;          // null: use the FormattedText fallback
+        public FormattedText? Text;
+        public double Width;
+        public double Height;
+    }
 
     // Font size x zoom x DPI combinations multiply; a user zooming through
     // every step should not grow this without bound.
@@ -27,20 +41,20 @@ internal sealed partial class RelativeLineNumberMargin
         public readonly double Size;
         public readonly double PixelsPerDip;
         public readonly Typeface Typeface;
-        public readonly Brush Foreground;
+        public readonly bool Bold;
 
-        public GlyphKey(int number, double size, double pixelsPerDip, Typeface typeface, Brush foreground)
+        public GlyphKey(int number, double size, double pixelsPerDip, Typeface typeface, bool bold)
         {
             Number = number;
             Size = size;
             PixelsPerDip = pixelsPerDip;
             Typeface = typeface;
-            Foreground = foreground;
+            Bold = bold;
         }
 
         public bool Equals(GlyphKey o) =>
             Number == o.Number && Size == o.Size && PixelsPerDip == o.PixelsPerDip
-            && ReferenceEquals(Foreground, o.Foreground) && Typeface.Equals(o.Typeface);
+            && Bold == o.Bold && Typeface.Equals(o.Typeface);
 
         public override bool Equals(object? obj) => obj is GlyphKey k && Equals(k);
 
@@ -52,7 +66,7 @@ internal sealed partial class RelativeLineNumberMargin
                 h = h * 397 ^ Size.GetHashCode();
                 h = h * 397 ^ PixelsPerDip.GetHashCode();
                 h = h * 397 ^ Typeface.GetHashCode();
-                return h * 397 ^ Foreground.GetHashCode();
+                return h * 397 ^ (Bold ? 1 : 0);
             }
         }
     }
@@ -62,15 +76,12 @@ internal sealed partial class RelativeLineNumberMargin
     private double _pixelsPerDip = 1;
 
     // The cursor line's number (Vim's CursorLineNr): the mode color while
-    // the mode-line tint is on, a brighter foreground otherwise. One entry,
-    // re-shaped only when the number, the size or the color changes - at
-    // most once per caret line change or mode switch.
-    private FormattedText? _caretGlyph;
-    private int _caretGlyphNumber = -1;
-    private double _caretGlyphSize;
-    private Color _caretGlyphColor;
+    // the mode-line tint is on, a brighter foreground otherwise. The glyphs
+    // come from the shared cache (bold); only the brush is per color.
+    private SolidColorBrush? _caretBrush;
+    private Color _caretBrushColor;
 
-    private FormattedText CaretGlyphFor(int number, double fontSize)
+    private Brush CaretBrush()
     {
         var state = VSNeo_ExtensionPackage.Session?.State;
         Color color = _caretForeground;
@@ -80,32 +91,19 @@ internal sealed partial class RelativeLineNumberMargin
             color = tint;
         }
 
-        if (_caretGlyph != null && _caretGlyphNumber == number
-            && _caretGlyphSize == fontSize && _caretGlyphColor == color)
+        if (_caretBrush == null || _caretBrushColor != color)
         {
-            return _caretGlyph;
+            _caretBrush = new SolidColorBrush(color);
+            _caretBrush.Freeze();
+            _caretBrushColor = color;
         }
 
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        _caretGlyph = new FormattedText(
-            number.ToString(CultureInfo.InvariantCulture),
-            CultureInfo.InvariantCulture,
-            FlowDirection.LeftToRight,
-            _typeface,
-            fontSize,
-            brush,
-            _pixelsPerDip);
-        _caretGlyph.SetFontWeight(FontWeights.Bold);
-        _caretGlyphNumber = number;
-        _caretGlyphSize = fontSize;
-        _caretGlyphColor = color;
-        return _caretGlyph;
+        return _caretBrush;
     }
 
-    private FormattedText GlyphFor(int number, double fontSize)
+    private NumberGlyph GlyphFor(int number, double fontSize, bool bold)
     {
-        var key = new GlyphKey(number, fontSize, _pixelsPerDip, _typeface, _foreground);
+        var key = new GlyphKey(number, fontSize, _pixelsPerDip, _typeface, bold);
         if (Glyphs.TryGetValue(key, out var cached))
         {
             return cached;
@@ -115,17 +113,79 @@ internal sealed partial class RelativeLineNumberMargin
         {
             Glyphs.Clear();
         }
+        var glyph = Shape(number, fontSize, bold);
+        Glyphs[key] = glyph;
+        _shapedThisRender++;
+        return glyph;
+    }
+
+    private NumberGlyph Shape(int number, double fontSize, bool bold)
+    {
+        var text = number.ToString(CultureInfo.InvariantCulture);
+        var typeface = bold
+            ? new Typeface(_typeface.FontFamily, _typeface.Style, FontWeights.Bold, _typeface.Stretch)
+            : _typeface;
+
+        // Digits only, so no shaping beyond a character-to-glyph lookup. A
+        // font without one of the glyphs (or without a real GlyphTypeface)
+        // stays on the FormattedText path so fallback fonts still work.
+        // The run's origin is the baseline at (0, 0); OnRender translates it.
+        if (typeface.TryGetGlyphTypeface(out var glyphTypeface))
+        {
+            var indices = new ushort[text.Length];
+            var advances = new double[text.Length];
+            double width = 0;
+            bool supported = true;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!glyphTypeface.CharacterToGlyphMap.TryGetValue(text[i], out var glyph)
+                    || !glyphTypeface.AdvanceWidths.TryGetValue(glyph, out var advance))
+                {
+                    supported = false;
+                    break;
+                }
+
+                indices[i] = glyph;
+                advances[i] = advance * fontSize;
+                width += advances[i];
+            }
+
+            if (supported)
+            {
+                try
+                {
+                    var family = typeface.FontFamily;
+                    var run = new GlyphRun(glyphTypeface, 0, false, fontSize, (float)_pixelsPerDip, indices,
+                        new Point(0, family.Baseline * fontSize), advances, null, text.ToCharArray(),
+                        null, null, null, null);
+                    return new NumberGlyph
+                    {
+                        Run = run,
+                        Width = width,
+                        Height = family.LineSpacing * fontSize,
+                    };
+                }
+                catch
+                {
+                    // An unusual font can expose glyph metrics yet reject the
+                    // run; the FormattedText fallback below still renders it.
+                }
+            }
+        }
 
         var formatted = new FormattedText(
-            number.ToString(CultureInfo.InvariantCulture),
+            text,
             CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight,
-            _typeface,
+            typeface,
             fontSize,
             _foreground,
             _pixelsPerDip);
-        Glyphs[key] = formatted;
-        _shapedThisRender++;
-        return formatted;
+        return new NumberGlyph
+        {
+            Text = formatted,
+            Width = formatted.Width,
+            Height = formatted.Height,
+        };
     }
 }

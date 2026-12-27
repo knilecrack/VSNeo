@@ -973,6 +973,8 @@ cheap enough to stay on (the `cursor hop` line is `CursorSynchronizer`'s):
 - Either line ends in `(N gen2 GC during)` when a full garbage collection
   landed inside the measured span: that pause stops every thread and was
   the heap's, not the handler's. Chase allocations, not the named method.
+  With no gen2 in the span it says `(N gen0/1 GC during)` instead: shorter
+  pauses, charged to whichever handler allocated last.
 
 Per-view components subscribe to hub events that fire on every key (mode,
 showcmd). A view without focus must not post UI-thread work for them: each

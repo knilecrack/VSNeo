@@ -24,10 +24,9 @@ namespace VSNeo_Extension.Editor;
 /// so ':set rnu' toggles it live and 'set relativenumber' in ~/.vsneorc
 /// enables it permanently.
 ///
-/// The rendering is the VsVim design: each number is shaped into a
-/// FormattedText once and cached, and repaints only happen when the caret
-/// changes lines or the layout shifts - never per keystroke or per
-/// horizontal caret move.
+/// The rendering is the VsVim design: each number is shaped into a GlyphRun
+/// once and cached, and repaints only happen when the caret changes lines or
+/// the layout shifts - never per keystroke or per horizontal caret move.
 /// </summary>
 [Export(typeof(IWpfTextViewMarginProvider))]
 [Name(RelativeLineNumberMargin.MarginName)]

@@ -42,10 +42,21 @@ internal static class Perf
     // time was the heap's, not the handler's. A counter read, no allocation.
     private static int Gen2() => GC.CollectionCount(2);
 
-    private static string GcNote(int gen2Before)
+    // Gen0 and gen1 collections pause the UI thread too, and are charged
+    // to whichever handler allocated last. Both counters include the gen2
+    // runs, so the note names them only when no gen2 landed in the span.
+    private static int Ephemeral() => GC.CollectionCount(0);
+
+    private static string GcNote(int gen2Before, int ephemeralBefore)
     {
         int n = Gen2() - gen2Before;
-        return n > 0 ? " (" + n + " gen2 GC during)" : "";
+        if (n > 0)
+        {
+            return " (" + n + " gen2 GC during)";
+        }
+
+        n = Ephemeral() - ephemeralBefore;
+        return n > 0 ? " (" + n + " gen0/1 GC during)" : "";
     }
 
     // ---------------------------------------------------------------- key -> caret
@@ -105,12 +116,14 @@ internal static class Perf
         private readonly string _name;
         private readonly long _start;
         private readonly int _gen2;
+        private readonly int _ephemeral;
 
         public Scope(string name)
         {
             _name = name;
             _start = Now;
             _gen2 = Gen2();
+            _ephemeral = Ephemeral();
         }
 
         public void Dispose()
@@ -118,7 +131,7 @@ internal static class Perf
             double ms = Ms(_start, Now);
             if (ms >= SlowUiMs)
             {
-                Log.Write("slow ui: " + _name + " took " + F1(ms) + " ms" + GcNote(_gen2));
+                Log.Write("slow ui: " + _name + " took " + F1(ms) + " ms" + GcNote(_gen2, _ephemeral));
             }
         }
     }
@@ -132,6 +145,7 @@ internal static class Perf
     private static int s_probeOutstanding;
     private static long s_probeSentTicks;
     private static int s_probeGen2;
+    private static int s_probeEphemeral;
     private static Timer? s_watchdog;   // held so the timer is not collected
 
     /// <summary>
@@ -151,7 +165,7 @@ internal static class Perf
         Action probe = () =>
         {
             double ms = Ms(Volatile.Read(ref s_probeSentTicks), Now);
-            string gc = GcNote(Volatile.Read(ref s_probeGen2));
+            string gc = GcNote(Volatile.Read(ref s_probeGen2), Volatile.Read(ref s_probeEphemeral));
             Volatile.Write(ref s_probeOutstanding, 0);
             if (ms >= StallMs)
             {
@@ -169,6 +183,7 @@ internal static class Perf
             }
 
             Volatile.Write(ref s_probeGen2, Gen2());
+            Volatile.Write(ref s_probeEphemeral, Ephemeral());
             Volatile.Write(ref s_probeSentTicks, Now);
             try
             {

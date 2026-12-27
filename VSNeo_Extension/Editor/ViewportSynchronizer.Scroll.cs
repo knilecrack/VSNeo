@@ -125,7 +125,13 @@ internal sealed partial class ViewportSynchronizer
             topLine = snapshot.LineCount - 1;
         }
 
-        int previousNvimTop = _lastNvimTop;
+        // The first report in a view has no report before it to step from.
+        // The topline Visual Studio last gave nvim stands in: without one, a
+        // j held from the top of a newly shown file was not seen as the
+        // scroll that follows the cursor, and nvim's topline - a few lines
+        // behind a view that CodeLens makes shorter - pulled the view back
+        // up until the next key put it right.
+        int previousNvimTop = _lastNvimTop >= 0 ? _lastNvimTop : _sentTop;
         _lastNvimTop = topLine;
 
         var lines = view.TextViewLines;

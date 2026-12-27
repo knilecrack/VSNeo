@@ -59,6 +59,7 @@ internal sealed partial class ViewportSynchronizer
         using var perf = Perf.Time("ViewportSynchronizer.OnLayoutChanged");
         // LayoutChanged is raised on the UI thread; Capture reads view state.
         ThreadHelper.ThrowIfNotOnUIThread();
+        TraceLayout();
 
         // A smooth scroll lays out every frame. Its intermediate toplines
         // are not places the view is going to stay, and sending them would
@@ -71,6 +72,39 @@ internal sealed partial class ViewportSynchronizer
         }
 
         Capture();
+    }
+
+    // VSNEO_TRACE_KEYS: every change of the view's first line, with how
+    // much of it is cut off and where the caret is. The scroll: lines say
+    // what was asked of the view; this says what it did, including a move
+    // backwards in the middle of a held j.
+    private int _tracedTop = -1;
+    private int _tracedCut;
+
+    [System.Diagnostics.Conditional("DEBUG")]
+    private void TraceLayout()
+    {
+        var view = _view;
+        var lines = view?.TextViewLines;
+        if (view == null || view.IsClosed || lines == null || lines.Count == 0)
+        {
+            return;
+        }
+
+        var first = lines.FirstVisibleLine;
+        int top = first.Start.GetContainingLine().LineNumber;
+        int cut = (int)Math.Round(view.ViewportTop - first.Top);
+        if (top == _tracedTop && cut == _tracedCut)
+        {
+            return;
+        }
+
+        int caret = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber;
+        Infrastructure.Log.Key("layout: top " + _tracedTop + " -> " + top + ", " + cut + " px cut, caret line "
+            + caret + ", bottom " + lines.LastVisibleLine.Start.GetContainingLine().LineNumber
+            + (top < _tracedTop ? " BACK" : ""));
+        _tracedTop = top;
+        _tracedCut = cut;
     }
 
     private void Capture()

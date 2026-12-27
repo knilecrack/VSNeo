@@ -554,6 +554,11 @@ internal sealed class SmoothScroller
             return;
         }
 
+        if (_ensureVisual < 0)
+        {
+            AimPastCaret();
+        }
+
         // Critically damped spring, solved exactly for the step.
         double omega = 4.0 / _length;
         double x = _position - _target;
@@ -616,6 +621,119 @@ internal sealed class SmoothScroller
                 _view.Caret.EnsureVisible();
             }
         }
+        else if (VSNeo_ExtensionPackage.Session?.State?.Mode != Nvim.VimMode.Visual
+            && !CaretLineFullyVisible())
+        {
+            // nvim's own scroll (G, <C-d>) lands on nvim's topline, and
+            // nvim's window always holds its cursor - but the view can hold
+            // fewer rows than that window (CodeLens), and EnsureVisible stood
+            // aside for the glide: G left the last lines, the caret with
+            // them, under the bottom edge.
+            _view.Caret.EnsureVisible();
+        }
+    }
+
+    /// <summary>
+    /// nvim's own scroll (G, <C-d>) glides to nvim's topline, and nvim's
+    /// window holds its cursor - but the view can hold fewer rows than that
+    /// window (CodeLens), which left the cursor under the bottom edge and a
+    /// correction at the landing: a bump. Once the target line is laid out,
+    /// the rows that will fit below it are known in pixels, and the target
+    /// moves down by what is missing while the glide is still under way.
+    /// Lines yet to come on screen are taken at the plain line height; one
+    /// with a CodeLens row is caught on a later frame, or at the landing.
+    /// </summary>
+    private void AimPastCaret()
+    {
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        if (state == null || state.Mode == Nvim.VimMode.Visual)
+        {
+            return;
+        }
+
+        try
+        {
+            var lines = _view.TextViewLines;
+            var caret = _view.Caret.Position.BufferPosition;
+            var targetPoint = EditPointOfVisualLine(_target);
+            if (lines == null || lines.Count == 0 || targetPoint == null
+                || lines.FormattedSpan.Snapshot != caret.Snapshot)
+            {
+                return;
+            }
+
+            var targetLine = lines.GetTextViewLineContainingBufferPosition(targetPoint.Value);
+            if (targetLine == null)
+            {
+                return;   // not on screen yet
+            }
+
+            // The view's bottom edge once the target line is its top.
+            double bottom = targetLine.Top + _view.ViewportHeight;
+            int lastFull = -1;
+            double laidOutTo = targetLine.Top;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (lines[i].Top < targetLine.Top)
+                {
+                    continue;
+                }
+
+                if (lines[i].Bottom <= bottom + 0.5)
+                {
+                    lastFull = VisualLineOfPoint(lines[i].Start);
+                }
+
+                laidOutTo = Math.Max(laidOutTo, lines[i].Bottom);
+            }
+
+            if (lastFull < 0)
+            {
+                return;
+            }
+
+            double rowHeight = Math.Max(1, _view.LineHeight);
+            if (laidOutTo < bottom)
+            {
+                lastFull += (int)Math.Floor((bottom - laidOutTo + 0.5) / rowHeight);
+            }
+
+            int maxVisual = Math.Max(0, _view.VisualSnapshot.LineCount - 1);
+            int caretVisual = VisualLineOfPoint(caret);
+            if (caretVisual < _target)
+            {
+                return;   // above the target: not this side's to fix
+            }
+
+            int wanted = Math.Min(maxVisual, caretVisual + Math.Max(0, state.Scrolloff));
+            if (wanted > lastFull)
+            {
+                _target = Math.Min(maxVisual, _target + (wanted - lastFull));
+            }
+        }
+        catch (InvalidOperationException) { }
+        catch (ArgumentException) { }
+    }
+
+    // False only when the layout says so: unreadable mid-layout counts as
+    // visible, so nothing scrolls on a guess.
+    private bool CaretLineFullyVisible()
+    {
+        try
+        {
+            var lines = _view.TextViewLines;
+            var caret = _view.Caret.Position.BufferPosition;
+            if (_view.InLayout || lines == null || lines.Count == 0 || lines.FormattedSpan.Snapshot != caret.Snapshot)
+            {
+                return true;
+            }
+
+            var line = lines.GetTextViewLineContainingBufferPosition(caret);
+            return line != null
+                && line.VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.FullyVisible;
+        }
+        catch (InvalidOperationException) { return true; }
+        catch (ArgumentException) { return true; }
     }
 
     private void Show(double position)

@@ -494,9 +494,14 @@ _G.vsneo = {
     local raw_e = e
     e = fit_end(s, e, starts_of(agreed_folds))
     if e ~= raw_e then shared_line[s] = raw_e end
+    -- Two regions can start on one line (a one-line fold and a larger one
+    -- made over it): the entry with this end is the one meant.
     local at = nil
     for i = 1, #agreed_folds, 3 do
-      if agreed_folds[i] == s then at = i break end
+      if agreed_folds[i] == s then
+        if agreed_folds[i + 1] == e then at = i break end
+        at = at or i
+      end
     end
     if at ~= nil and agreed_folds[at + 2] then return end   -- our own change coming back
     -- One level, and only when the fold here is open. 'foldclose!' closes
@@ -506,7 +511,16 @@ _G.vsneo = {
     -- inside it closed.
     if vim.fn.foldclosed(s) == -1 then
       local level = vim.fn.foldlevel(s)
-      if level > 0 then vim.cmd(s .. 'foldclose') end
+      -- A level at a time until the closed fold reaches e. The innermost
+      -- fold at s can be a shorter one starting on the same line; a
+      -- one-line fold never even shows closed ('foldminlines'), so one
+      -- 'foldclose' left this region open and j walked into lines Visual
+      -- Studio had hidden.
+      for _ = 1, level do
+        vim.cmd(s .. 'foldclose')
+        local closed = vim.fn.foldclosed(s)
+        if closed ~= -1 and (closed ~= s or vim.fn.foldclosedend(s) >= e) then break end
+      end
       local fc = vim.fn.foldclosed(s)
       if fc ~= -1 and fc ~= s then
         -- foldlevel > 0 only says s is inside a fold: one level closed the
@@ -550,6 +564,8 @@ _G.vsneo = {
     -- one containing s, and one level of 'foldopen' opens exactly it.
     if vim.fn.foldlevel(s) > 0 and vim.fn.foldclosed(s) == s then
       vim.cmd(s .. 'foldopen')
+      -- A shorter fold on the same start line can be the one that opened.
+      if vim.fn.foldclosed(s) == s then vim.cmd(s .. 'foldopen') end
     end
     -- agreed_tick untouched, as in fold_closed: only folds_set re-arms.
   end,

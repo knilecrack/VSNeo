@@ -66,6 +66,12 @@ internal sealed class SmoothScroller
         view.Properties.TryGetProperty(typeof(SmoothScroller), out SmoothScroller s) && s._wheel;
 
     /// <summary>
+    /// True while a scroll glide (not the wheel's) is headed for
+    /// <paramref name="editLine"/> as its top line. UI thread.
+    /// </summary>
+    public bool IsHeadedFor(int editLine) => _animating && !_wheel && VisualLineOf(editLine) == _target;
+
+    /// <summary>
     /// Animates the view so <paramref name="editLine"/> ends up as the top
     /// line. False when animation is off or pointless; the caller then
     /// scrolls instantly as before.

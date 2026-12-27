@@ -190,6 +190,36 @@ view puts the cursor on it again. This was the only behaviour through 1.9.0.
 Set it in the config, or live with `:let g:vsneo_wheel_moves_cursor = v:true`;
 it applies from the next scroll.
 
+### Visual Studio owns the viewport (experimental)
+
+`vim.g.vsneo_viewport_owner = 'vs'` (default unset) changes who moves the
+view. Normally both sides do: Visual Studio tells nvim what it shows, and
+nvim reports every scroll of its own window back, including the ones it
+makes just to follow its cursor. With this set, only Visual Studio moves the
+view, the way vscode-neovim works:
+
+- nvim's topline is reported only after a command whose purpose is to scroll:
+  `<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `<C-e>`, `<C-y>`, `<PageUp>`,
+  `<PageDown>`, `<S-Up>`, `<S-Down>`, `zz`, `zt`, `zb`, `z<CR>`, `z.`, `z-`,
+  `z+`, `z^` (with counts, and also when a mapping of yours runs them).
+- Any other move (`j` past the edge, `G`, `n`, `%`, a jump from Visual
+  Studio) is revealed by Visual Studio: on screen with its `'scrolloff'`
+  padding nothing moves, up to half a screen away it scrolls just far
+  enough, further it centres the line, as nvim does for a far jump.
+- After a wheel scroll, the next key acts from the caret (as with
+  `vsneo_wheel_moves_cursor` off) and the view comes back to it, centred
+  when it is far away.
+- `vim.g.vsneo_edge_jump` has no effect.
+- On a Neovim build with the `'followcursor'` window option (a patch
+  proposed to Neovim, not in a release yet), the companion sets
+  `'nofollowcursor'` while this is on: nvim's window then never scrolls by
+  itself, any change to it is reported, and nvim's cursor stays on the caret
+  wherever the view is, so `H`/`M`/`L` always act on what is on screen.
+  Without the option the key list above is used. Nothing to configure.
+
+Try it if the view jumps or jitters while you scroll (issue 159). Read at
+startup and on `:source`. Feedback is welcome in the issue.
+
 ## Jump beacon
 
 A beacon.nvim-style bar that flashes at the cursor after a big jump and when a

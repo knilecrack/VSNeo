@@ -157,6 +157,7 @@ internal sealed partial class NvimStateHub
             case "vsneo_scrolloff":
                 Scrolloff = args != null && args.Length > 0 ? Math.Max(0, ToInt(args[0])) : 0;
                 EdgeJump = args != null && args.Length > 1 && ToInt(args[1]) != 0;
+                ViewportOwnedByVs = args != null && args.Length > 2 && ToInt(args[2]) != 0;
                 return;
             case "vsneo_statusline":
                 HandleStatusLine(args);
@@ -284,7 +285,11 @@ internal sealed partial class NvimStateHub
         // Scrolling is reported separately from the cursor because zz, zt, zb and
         // the <C-e>/<C-y> pair change only what is visible. Handled before the
         // early return below, which a pure scroll would otherwise take.
-        if (topLine >= 0 && Interlocked.Exchange(ref _topLine, topLine) != topLine)
+        // When Visual Studio owns the viewport a topline arrives only from a
+        // scroll command, and the view may have left it since (zz, the wheel,
+        // zz again on the same line reports the same topline): never deduped.
+        if (topLine >= 0
+            && (Interlocked.Exchange(ref _topLine, topLine) != topLine || ViewportOwnedByVs))
         {
             ViewportScrolled?.Invoke(topLine);
         }

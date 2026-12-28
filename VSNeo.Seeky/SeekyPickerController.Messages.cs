@@ -32,12 +32,13 @@ internal static partial class SeekyPickerController
                     string mode = GetString(doc.RootElement, "mode") ?? "files";
                     string grepMode = GetString(doc.RootElement, "grepMode") ?? "plain";
                     string fileMode = GetString(doc.RootElement, "fileMode") ?? "fuzzy";
+                    bool defsOnly = GetBool(doc.RootElement, "defsOnly");
                     SeekyLog.Info($"WebMessageReceived: search mode={mode} grepMode={grepMode} fileMode={fileMode} query length {query.Length}");
 
                     // On the thread pool: fff native calls never run on the UI thread (a
                     // symbol sweep can hold the client's gate for seconds). No debounce
                     // here — the page debounces per keystroke before sending.
-                    _ = Task.Run(() => HandleSearchAsync(query, mode, grepMode, fileMode));
+                    _ = Task.Run(() => HandleSearchAsync(query, mode, grepMode, fileMode, defsOnly));
                     break;
                 }
 
@@ -49,7 +50,10 @@ internal static partial class SeekyPickerController
                     bool isDirectory = GetBool(doc.RootElement, "directory");
                     if (path is not null)
                     {
-                        _ = Task.Run(() => HandlePreviewAsync(path, line, isBinary, isDirectory));
+                        // Numbered here, on the UI thread, in the order the page asked: a read
+                        // that a later request has overtaken is dropped, not posted.
+                        int request = Interlocked.Increment(ref previewGeneration);
+                        _ = Task.Run(() => HandlePreviewAsync(path, line, isBinary, isDirectory, request));
                     }
 
                     break;
@@ -63,6 +67,13 @@ internal static partial class SeekyPickerController
                     string? split = GetString(doc.RootElement, "split");
                     bool isDirectory = GetBool(doc.RootElement, "directory");
                     SeekyLog.Info($"WebMessageReceived: open '{path}' line {line} col {col} dir={isDirectory}");
+
+                    // An Enter the page held back for a running search, whose results came
+                    // after Escape or a click away closed the picker: the user cancelled.
+                    if (window is null || !window.IsVisible)
+                    {
+                        break;
+                    }
 
                     // Close the popup immediately (telescope behavior). The document-open
                     // itself is VS UI-thread work, so unlike the out-of-proc original —
@@ -86,10 +97,19 @@ internal static partial class SeekyPickerController
                     HandleQuickfix(doc.RootElement);
                     break;
 
+                case "bookmarks":
+                    HandleBookmarks(doc.RootElement);
+                    break;
+
                 case "pick":
                 {
                     string? pickMode = GetString(doc.RootElement, "mode");
                     string? name = GetString(doc.RootElement, "name");
+                    if (window is null || !window.IsVisible)
+                    {
+                        break;   // as for "open": a held-back Enter after the picker closed
+                    }
+
                     HidePopup(restoreEditorFocus: true);
                     if (pickMode is not null && name is not null)
                     {

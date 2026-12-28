@@ -76,7 +76,8 @@ internal static partial class SeekyPickerController
         }
     }
 
-    private static async Task HandleSearchAsync(string query, string mode, string grepMode, string fileMode)
+    private static async Task HandleSearchAsync(
+        string query, string mode, string grepMode, string fileMode, bool defsOnly = false)
     {
         int generation = Interlocked.Increment(ref searchGeneration);
         lastSearchQuery = query;
@@ -235,7 +236,7 @@ internal static partial class SeekyPickerController
                         _ => SeekyEngineClient.GrepMode.Plain,
                     };
                     SeekyEngineClient.GrepResult result =
-                        await Engine.GrepAsync(query, nativeMode, maxResults, cancellationToken);
+                        await Engine.GrepAsync(query, nativeMode, maxResults, cancellationToken, defsOnly);
                     if (result.RegexFallbackError is not null)
                     {
                         PostStatus($"regex error (fell back to literal): {result.RegexFallbackError}");
@@ -261,8 +262,9 @@ internal static partial class SeekyPickerController
                             ranges = m.Ranges.Select(r => new[] { r.Start, r.End }).ToArray(),
                             gitStatus = m.GitStatus,
                             isBinary = m.IsBinary,
-                            // NOT m.IsDefinition: fff_c.dll v0.10.1 reports false for every match.
-                            isDefinition = SymbolClassifier.IsDefinition(m.Path, m.Text),
+                            // Either opinion: fff knows languages SymbolClassifier does not
+                            // (Lua), SymbolClassifier the C# properties and fields fff does not.
+                            isDefinition = m.IsDefinition || SymbolClassifier.IsDefinition(m.Path, m.Text),
                         })
                         .ToList();
                 }
@@ -276,11 +278,10 @@ internal static partial class SeekyPickerController
                 foreach (var h in hits)
                 {
                     // Onto the name, like gd lands: the declaration line starts with modifiers.
-                    texts[JumpKey(h.Path, h.Line)] = h.Text;
-                    columns[JumpKey(h.Path, h.Line)] =
-                        SymbolClassifier.TryClassify(h.Path, h.Text, out SymbolClassifier.Symbol symbol)
-                            ? symbol.NameStart
-                            : -1;
+                    // The engine's column, counted in the whole line. h.Text is that line
+                    // trimmed, so a column taken from it was short by the indent - and for the
+                    // same reason it is no text to convert the column with (jumpTexts).
+                    columns[JumpKey(h.Path, h.Line)] = h.Col;
                 }
 
                 items = hits

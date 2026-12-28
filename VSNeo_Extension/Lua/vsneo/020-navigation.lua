@@ -162,6 +162,17 @@ _G.vsneo = {
           out[#out + 1] = { name = entry, text = '' }
         end
       end
+    elseif mode == 'quickfix' then
+      -- The current list, in its own order. name is the entry's number, which
+      -- is what Enter hands to :cc; entries with no place to go are left out
+      -- but keep their numbers.
+      for i, e in ipairs(vim.fn.getqflist()) do
+        if e.valid == 1 and e.bufnr > 0 then
+          out[#out + 1] = { name = tostring(i), line = e.lnum, col = e.col,
+            path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(e.bufnr), ':p'),
+            text = vim.trim(e.text or '') }
+        end
+      end
     end
     return out
   end,
@@ -544,34 +555,23 @@ _G.vsneo = {
     local raw_e = e
     e = fit_end(s, e, starts_of(agreed_folds))
     if e ~= raw_e then shared_line[s] = raw_e end
-    local at = nil
+    -- Two regions can start on one line (a one-line fold and a larger one
+    -- made over it): the entry with this end is the one meant. Without one,
+    -- an entry with another end is this region with a stale boundary - or
+    -- another region altogether, when the fold had to be created.
+    local at, stale = nil, nil
     for i = 1, #agreed_folds, 3 do
-      if agreed_folds[i] == s then at = i break end
-    end
-    if at ~= nil and agreed_folds[at + 2] then return end   -- our own change coming back
-    -- One level, and only when the fold here is open. 'foldclose!' closes
-    -- EVERY fold containing line s - the class's header line is also inside
-    -- the namespace, so collapsing an inner region in Visual Studio closed
-    -- the whole outer block, and the state push then reported every region
-    -- inside it closed.
-    if vim.fn.foldclosed(s) == -1 then
-      local level = vim.fn.foldlevel(s)
-      if level > 0 then vim.cmd(s .. 'foldclose') end
-      local fc = vim.fn.foldclosed(s)
-      if fc ~= -1 and fc ~= s then
-        -- foldlevel > 0 only says s is inside a fold: one level closed the
-        -- enclosing fold, which starts above s - a region nvim never got
-        -- (Roslyn materialises a new method's region after the resync).
-        -- Reopen the parent and create the region; ':fold' makes it closed.
-        vim.cmd(s .. 'foldopen')
-        vim.cmd(s .. ',' .. e .. 'fold')
-      elseif level == 0 then
-        vim.cmd(s .. ',' .. e .. 'fold')
+      if agreed_folds[i] == s then
+        if agreed_folds[i + 1] == e then at = i break end
+        stale = stale or i
       end
     end
+    if at ~= nil and agreed_folds[at + 2] then return end   -- our own change coming back
+    local created = close_region(s, e)
+    if at == nil and not created then at = stale end
     -- As in folds_set: record the state nvim actually reached; hidden under
     -- a closed ancestor, the requested state stands.
-    local is_closed = region_state(s, true)
+    local is_closed = region_state(s, true, e)
     if at ~= nil then
       agreed_folds[at + 1] = e
       agreed_folds[at + 2] = is_closed
@@ -587,19 +587,26 @@ _G.vsneo = {
 
   fold_opened = function(path, s)
     if not for_current_buffer(path) then return end
+    -- Visual Studio names only the start line, and regions can share one:
+    -- our own change coming back only when none of them is closed here.
+    local any_closed = false
     for i = 1, #agreed_folds, 3 do
-      if agreed_folds[i] == s then
-        if not agreed_folds[i + 2] then return end   -- our own change coming back
-        agreed_folds[i + 2] = false
-        break
-      end
+      if agreed_folds[i] == s and agreed_folds[i + 2] then any_closed = true end
     end
+    if not any_closed and vim.fn.foldclosed(s) ~= s then return end
     -- One level, only when this region is the closed one: 'foldopen!' opened
     -- its closed ancestors as well. Visual Studio expands a region only
     -- while its ancestors are expanded, so the fold at s is the only closed
-    -- one containing s, and one level of 'foldopen' opens exactly it.
+    -- one containing s, and one level of 'foldopen' opens exactly it - the
+    -- outermost of the folds starting here, which is the one Visual Studio
+    -- showed collapsed. A shorter one inside it stays as it was.
     if vim.fn.foldlevel(s) > 0 and vim.fn.foldclosed(s) == s then
       vim.cmd(s .. 'foldopen')
+    end
+    for i = 1, #agreed_folds, 3 do
+      if agreed_folds[i] == s then
+        agreed_folds[i + 2] = region_state(s, false, agreed_folds[i + 1])
+      end
     end
     -- agreed_tick untouched, as in fold_closed: only folds_set re-arms.
   end,

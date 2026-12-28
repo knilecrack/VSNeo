@@ -373,11 +373,50 @@ local function step_off_shared_line()
   pushed_line = target
 end
 
-local function region_state(s, known)
+-- Whether the region [s, e] is closed in nvim. Hidden inside a closed fold
+-- it keeps the state it was known to have - an ancestor starting above s,
+-- or a larger fold starting on the same line. A shorter closed fold on that
+-- line (e given) does not make this one closed.
+local function region_state(s, known, e)
   local fc = vim.fn.foldclosed(s)
   if fc == -1 then return false end
-  if fc == s then return true end
-  return known
+  if fc ~= s then return known end
+  if e == nil then return true end
+  local ce = vim.fn.foldclosedend(s)
+  if ce > e then return known end
+  return ce == e
+end
+
+-- Closes the region [s, e] and nothing around it; true when nvim had no
+-- such fold and it was created. A level at a time until the closed fold
+-- reaches e: 'foldclose!' closes every fold containing s, the enclosing
+-- class and namespace included, and one 'foldclose' closes the innermost
+-- fold at s, which can be a shorter one starting on the same line - a
+-- one-line fold never even shows closed ('foldminlines'), so j walked into
+-- lines Visual Studio had hidden.
+local function close_region(s, e)
+  local fc = vim.fn.foldclosed(s)
+  -- Hidden under an ancestor that is closed already: nothing to do.
+  if fc ~= -1 and fc ~= s then return false end
+  if e - s < vim.wo.foldminlines then
+    -- Never shows closed, whatever is done to it.
+    if fc == -1 then pcall(vim.cmd, s .. 'foldclose') end
+    return false
+  end
+  for _ = 1, vim.fn.foldlevel(s) do
+    fc = vim.fn.foldclosed(s)
+    if fc ~= -1 and (fc ~= s or vim.fn.foldclosedend(s) >= e) then break end
+    pcall(vim.cmd, s .. 'foldclose')
+  end
+  fc = vim.fn.foldclosed(s)
+  if fc == s and vim.fn.foldclosedend(s) >= e then return false end
+  -- nvim has no fold from s reaching e (Roslyn materialises a new method's
+  -- region after the resync; a user fold arrives through here alone). The
+  -- levels ran out into the enclosing fold, which starts above s: reopen
+  -- it. Then create the region; ':fold' makes it closed.
+  if fc ~= -1 and fc ~= s then vim.cmd(s .. 'foldopen') end
+  vim.cmd(s .. ',' .. e .. 'fold')
+  return true
 end
 
 -- Fold RPCs are sent around buffer switches; applying another document's
@@ -430,7 +469,7 @@ local function detect_fold_changes()
     -- A region hidden inside a closed ancestor keeps its agreed state: the
     -- user cannot have changed what they cannot see, and reporting it
     -- closed collapsed every block inside a collapsed namespace.
-    local is_closed = exists and region_state(s, closed)
+    local is_closed = exists and region_state(s, closed, e)
     if exists then
       actual[#actual + 1] = s
       actual[#actual + 1] = e
@@ -619,7 +658,7 @@ local function apply_folds(list, tick)
   end
   table.sort(closed, function(a, b) return (list[a + 1] - list[a]) < (list[b + 1] - list[b]) end)
   for _, i in ipairs(closed) do
-    if vim.fn.foldclosed(list[i]) == -1 then vim.cmd(list[i] .. 'foldclose') end
+    pcall(close_region, list[i], list[i + 1])
   end
   vim.fn.winrestview(view)
   -- nvim cannot close everything Visual Studio can (a one-line fold never
@@ -628,7 +667,7 @@ local function apply_folds(list, tick)
   -- detect the unreachable closed state as a change and ping VS forever. A
   -- region hidden inside a closed ancestor keeps the requested state.
   for i = 1, #list, 3 do
-    list[i + 2] = region_state(list[i], list[i + 2])
+    list[i + 2] = region_state(list[i], list[i + 2], list[i + 1])
   end
   agreed_folds = list
   agreed_tick = tick or vim.b.changedtick
@@ -1052,6 +1091,17 @@ _G.vsneo = {
           out[#out + 1] = { name = entry, text = '' }
         end
       end
+    elseif mode == 'quickfix' then
+      -- The current list, in its own order. name is the entry's number, which
+      -- is what Enter hands to :cc; entries with no place to go are left out
+      -- but keep their numbers.
+      for i, e in ipairs(vim.fn.getqflist()) do
+        if e.valid == 1 and e.bufnr > 0 then
+          out[#out + 1] = { name = tostring(i), line = e.lnum, col = e.col,
+            path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(e.bufnr), ':p'),
+            text = vim.trim(e.text or '') }
+        end
+      end
     end
     return out
   end,
@@ -1434,34 +1484,23 @@ _G.vsneo = {
     local raw_e = e
     e = fit_end(s, e, starts_of(agreed_folds))
     if e ~= raw_e then shared_line[s] = raw_e end
-    local at = nil
+    -- Two regions can start on one line (a one-line fold and a larger one
+    -- made over it): the entry with this end is the one meant. Without one,
+    -- an entry with another end is this region with a stale boundary - or
+    -- another region altogether, when the fold had to be created.
+    local at, stale = nil, nil
     for i = 1, #agreed_folds, 3 do
-      if agreed_folds[i] == s then at = i break end
-    end
-    if at ~= nil and agreed_folds[at + 2] then return end   -- our own change coming back
-    -- One level, and only when the fold here is open. 'foldclose!' closes
-    -- EVERY fold containing line s - the class's header line is also inside
-    -- the namespace, so collapsing an inner region in Visual Studio closed
-    -- the whole outer block, and the state push then reported every region
-    -- inside it closed.
-    if vim.fn.foldclosed(s) == -1 then
-      local level = vim.fn.foldlevel(s)
-      if level > 0 then vim.cmd(s .. 'foldclose') end
-      local fc = vim.fn.foldclosed(s)
-      if fc ~= -1 and fc ~= s then
-        -- foldlevel > 0 only says s is inside a fold: one level closed the
-        -- enclosing fold, which starts above s - a region nvim never got
-        -- (Roslyn materialises a new method's region after the resync).
-        -- Reopen the parent and create the region; ':fold' makes it closed.
-        vim.cmd(s .. 'foldopen')
-        vim.cmd(s .. ',' .. e .. 'fold')
-      elseif level == 0 then
-        vim.cmd(s .. ',' .. e .. 'fold')
+      if agreed_folds[i] == s then
+        if agreed_folds[i + 1] == e then at = i break end
+        stale = stale or i
       end
     end
+    if at ~= nil and agreed_folds[at + 2] then return end   -- our own change coming back
+    local created = close_region(s, e)
+    if at == nil and not created then at = stale end
     -- As in folds_set: record the state nvim actually reached; hidden under
     -- a closed ancestor, the requested state stands.
-    local is_closed = region_state(s, true)
+    local is_closed = region_state(s, true, e)
     if at ~= nil then
       agreed_folds[at + 1] = e
       agreed_folds[at + 2] = is_closed
@@ -1477,19 +1516,26 @@ _G.vsneo = {
 
   fold_opened = function(path, s)
     if not for_current_buffer(path) then return end
+    -- Visual Studio names only the start line, and regions can share one:
+    -- our own change coming back only when none of them is closed here.
+    local any_closed = false
     for i = 1, #agreed_folds, 3 do
-      if agreed_folds[i] == s then
-        if not agreed_folds[i + 2] then return end   -- our own change coming back
-        agreed_folds[i + 2] = false
-        break
-      end
+      if agreed_folds[i] == s and agreed_folds[i + 2] then any_closed = true end
     end
+    if not any_closed and vim.fn.foldclosed(s) ~= s then return end
     -- One level, only when this region is the closed one: 'foldopen!' opened
     -- its closed ancestors as well. Visual Studio expands a region only
     -- while its ancestors are expanded, so the fold at s is the only closed
-    -- one containing s, and one level of 'foldopen' opens exactly it.
+    -- one containing s, and one level of 'foldopen' opens exactly it - the
+    -- outermost of the folds starting here, which is the one Visual Studio
+    -- showed collapsed. A shorter one inside it stays as it was.
     if vim.fn.foldlevel(s) > 0 and vim.fn.foldclosed(s) == s then
       vim.cmd(s .. 'foldopen')
+    end
+    for i = 1, #agreed_folds, 3 do
+      if agreed_folds[i] == s then
+        agreed_folds[i + 2] = region_state(s, false, agreed_folds[i + 1])
+      end
     end
     -- agreed_tick untouched, as in fold_closed: only folds_set re-arms.
   end,
@@ -2527,6 +2573,63 @@ local function with_smartcase(pattern)
   return pattern
 end
 
+-- The [n/N] chip's numbers. The scan above covers the window plus a margin,
+-- but the chip is about the whole buffer: it used to say [1/240] in a
+-- 5000-line file and drift once scrolled. searchcount walks the buffer
+-- natively (bounded by the timeout, so a huge file reports a floor rather
+-- than stalling the main loop) and, anchored at the scan's first line, says
+-- how many matches precede it; the extension adds the index within the
+-- scanned list. Sent before the matches, so the count is in place when
+-- their arrival triggers the redraw.
+--
+-- That walk is the costliest thing a scan does - about 38 ms on a
+-- 20,000-line file with a common word - on the loop that also handles the
+-- next key. So it runs only when its answer can be seen and has changed:
+-- never while typing (the chip is hidden in insert and replace, and every
+-- typing pause rescans), never with the chip off, and not again for the
+-- same buffer state, pattern and anchor. A skipped count is owed
+-- (search_count.stale) and settled when insert or replace ends.
+-- cache: { buf, changedtick, pattern, first, before, total, incomplete, case }.
+-- case is 'ignorecase' and 'smartcase': they change the count without
+-- moving the changedtick.
+-- One table, not three locals: the companion's main chunk is near Lua's
+-- 200-local limit.
+local search_count = { cache = nil, stale = false }
+
+function search_count.wanted()
+  local c = vim.g.vsneo_search_count
+  if c == false or c == 0 then return false end
+  local k = vim.api.nvim_get_mode().mode:sub(1, 1)
+  return k ~= 'i' and k ~= 'R'
+end
+
+function search_count.send(buf, pattern, first)
+  if not search_count.wanted() then
+    search_count.stale = true
+    return
+  end
+  search_count.stale = false
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+  local c = search_count.cache
+  local case = (vim.o.ignorecase and 1 or 0) + (vim.o.smartcase and 2 or 0)
+  if not (c and c[1] == buf and c[2] == tick and c[3] == pattern and c[4] == first
+          and c[8] == case) then
+    local before, total, incomplete = 0, -1, 0
+    local okc, sc = pcall(vim.fn.searchcount, {
+      recompute = 1, maxcount = 0, timeout = 50, pattern = pattern, pos = { first, 1, 0 },
+    })
+    if okc and type(sc) == 'table' and sc.total then
+      before = (sc.current or 0) - (sc.exact_match or 0)
+      total = sc.total
+      incomplete = sc.incomplete or 0
+    end
+    c = { buf, tick, pattern, first, before, total, incomplete, case }
+    search_count.cache = c
+  end
+  if c[6] < 0 then return end   -- searchcount failed: the extension keeps its own
+  vim.rpcnotify(chan, 'vsneo_search_count', c[5], c[6], c[7])
+end
+
 local function send_search_matches(force, pattern_override)
   local pattern
   if pattern_override ~= nil then
@@ -2574,58 +2677,42 @@ local function send_search_matches(force, pattern_override)
   end
 
   last_search_range = { buf, first, last }
-  local lines = vim.api.nvim_buf_get_lines(buf, first - 1, last, false)
   local matches = {}
-
-  local scan_pattern = with_smartcase(pattern)
 
   -- Hard cap: a one-character pattern in a big file is one match per
   -- character, and the whole list travels in a single msgpack frame.
   local max_matches = 5000
 
-  for i, line in ipairs(lines) do
-    local offset = 0
-    while offset <= #line do
-      -- matchstrpos, not vim.regex:match_str. match_str's extra start
-      -- argument is silently ignored by the C binding, so it returns the
-      -- first match in the line on every iteration, offset never advances,
-      -- and the loop wedges nvim's single-threaded main loop - the
-      -- "extension dies after a / search" hang. matchstrpos takes a real
-      -- byte offset, and the count argument (1) is what makes anchors hold
-      -- against the whole line: without it Vim treats the string as
-      -- starting at offset, so ^ and \< matched at every restart - /^x on
-      -- xxx highlighted all three.
-      local m = vim.fn.matchstrpos(line, scan_pattern, offset, 1)
-      local s, e = m[2], m[3]
-      if s < 0 then break end
-      -- 0-based line, 0-based byte columns: ColumnMapper on the C# side
-      -- expects exactly this.
-      table.insert(matches, { first + i - 2, s, e })
-      -- An empty match (for example ^) must advance or the loop never ends.
-      offset = e == s and (e + 1) or e
-      if #matches >= max_matches then break end
+  -- One native call for the whole range. The old loop crossed the Vimscript
+  -- bridge once per match (matchstrpos), about 2.4x slower on a busy range.
+  -- matchbufline matches against the whole line, so ^, \< and \zs keep
+  -- their context.
+  local scan_pattern = with_smartcase(pattern)
+  local ok_m, found = pcall(vim.fn.matchbufline, buf, scan_pattern, first, last)
+  if not ok_m then return end
+  for _, m in ipairs(found) do
+    -- 0-based line, 0-based byte columns: ColumnMapper on the C# side
+    -- expects exactly this.
+    matches[#matches + 1] = { m.lnum - 1, m.byteidx, m.byteidx + #m.text }
+    if #m.text == 0 then
+      -- matchbufline gives up on a line at its first empty match (foo\|^,
+      -- x*, foo\zs), so the rest of that line is matched one at a time.
+      -- matchstrpos with a count of 1 keeps anchors against the whole
+      -- line; an empty match must advance or the loop never ends.
+      local line = vim.api.nvim_buf_get_lines(buf, m.lnum - 1, m.lnum, false)[1] or ''
+      local offset = m.byteidx + 1
+      while offset <= #line and #matches < max_matches do
+        local r = vim.fn.matchstrpos(line, scan_pattern, offset, 1)
+        local s, e = r[2], r[3]
+        if s < 0 then break end
+        matches[#matches + 1] = { m.lnum - 1, s, e }
+        offset = e == s and (e + 1) or e
+      end
     end
     if #matches >= max_matches then break end
   end
 
-  -- The scan above covers the window plus a margin, but the [n/N] chip is
-  -- about the whole buffer: it used to say [1/240] in a 5000-line file and
-  -- drift once scrolled. searchcount walks the buffer natively (bounded by
-  -- the timeout, so a huge file reports a floor rather than stalling the
-  -- main loop) and, anchored at the scan's first line, says how many
-  -- matches precede it; the extension adds the index within the scanned
-  -- list. Sent before the matches, so the count is in place when their
-  -- arrival triggers the redraw.
-  local before, total, incomplete = 0, #matches, 0
-  local okc, sc = pcall(vim.fn.searchcount, {
-    recompute = 1, maxcount = 0, timeout = 50, pattern = pattern, pos = { first, 1, 0 },
-  })
-  if okc and type(sc) == 'table' and sc.total then
-    before = (sc.current or 0) - (sc.exact_match or 0)
-    total = sc.total
-    incomplete = sc.incomplete or 0
-  end
-  vim.rpcnotify(chan, 'vsneo_search_count', before, total, incomplete)
+  search_count.send(buf, pattern, first)
   vim.rpcnotify(chan, 'vsneo_search_matches', matches)
 end
 
@@ -2648,15 +2735,18 @@ vim.api.nvim_create_autocmd('CmdlineLeave', {
 -- clears Visual Studio's highlights. The search register is watched the same
 -- way: :let @/ = ... (a "* without moving" mapping) changes the pattern with
 -- no motion either, and the ':' hook was its only rescan.
-local hlsearch_seen, pattern_seen = vim.v.hlsearch, vim.fn.getreg('/')
-vim.on_key(function()
-  schedule_search_scan('hlsearch', 0, function()
-    local hl, pat = vim.v.hlsearch, vim.fn.getreg('/')
-    if hl == hlsearch_seen and pat == pattern_seen then return end
-    hlsearch_seen, pattern_seen = hl, pat
-    send_search_matches(false)
-  end)
-end, vim.api.nvim_create_namespace('vsneo_hlsearch'))
+-- In a block: the main chunk is at Lua's 200-local limit.
+do
+  local hlsearch_seen, pattern_seen = vim.v.hlsearch, vim.fn.getreg('/')
+  vim.on_key(function()
+    schedule_search_scan('hlsearch', 0, function()
+      local hl, pat = vim.v.hlsearch, vim.fn.getreg('/')
+      if hl == hlsearch_seen and pat == pattern_seen then return end
+      hlsearch_seen, pattern_seen = hl, pat
+      send_search_matches(false)
+    end)
+  end, vim.api.nvim_create_namespace('vsneo_hlsearch'))
+end
 
 -- While the search is being typed. CmdlineChanged fires per keystroke, which
 -- CursorMoved does not: incsearch jumps the text cursor but the autocmd stays
@@ -2699,6 +2789,31 @@ vim.api.nvim_create_autocmd('WinScrolled', {
   group = group,
   callback = function()
     schedule_search_scan('scrolled', 30, function() send_search_matches(false) end)
+  end,
+})
+
+-- The count a typing session skipped (search_count.send) is settled once
+-- the chip can show again: insert or replace left, or the chip switched on
+-- by a :source. The rescan is forced, so the matches go along and the chip
+-- redraws with them.
+vim.api.nvim_create_autocmd('ModeChanged', {
+  group = group,
+  pattern = { 'i*:*', 'R*:*' },
+  callback = function()
+    if not search_count.stale then return end
+    schedule_search_scan('count', 0, function()
+      if search_count.stale and search_count.wanted() then send_search_matches(true) end
+    end)
+  end,
+})
+vim.api.nvim_create_autocmd('SourcePost', {
+  group = group,
+  callback = function()
+    if search_count.stale then
+      schedule_search_scan('count', 0, function()
+        if search_count.stale and search_count.wanted() then send_search_matches(true) end
+      end)
+    end
   end,
 })
 
@@ -2839,7 +2954,7 @@ end, { desc = 'VSNeo: show extension, Neovim and session diagnostics' })
 -- 'resume' reopens the last picker exactly as it was left.
 local SEEKY_MODES = { 'files', 'grep', 'lines', 'symbols', 'outline', 'git', 'mixed', 'resume',
   'buffers', 'oldfiles', 'marks', 'registers', 'diagnostics', 'keymaps', 'command_history',
-  'search_history', 'vscommands' }
+  'search_history', 'vscommands', 'quickfix', 'breakpoints' }
 vim.api.nvim_create_user_command('Seeky', function(opts)
   local mode, query = opts.args:match('^(%S*)%s*(.*)$')
   if mode == '' then mode = 'files' end
@@ -2859,7 +2974,7 @@ end, {
   nargs = '*',
   range = true,
   desc = 'VSNeo: Seeky picker (files, grep, lines, symbols, outline, git, mixed, resume, buffers, '
-    .. 'oldfiles, marks, registers, diagnostics, keymaps, command_history, search_history)',
+    .. 'oldfiles, marks, registers, diagnostics, keymaps, command_history, search_history, quickfix, breakpoints)',
   complete = function(lead, line)
     -- Only the first argument is a mode; the rest is free text.
     if line:match('^%S*Seeky%s+%S+%s') then return {} end
@@ -3252,6 +3367,8 @@ for _, m in ipairs({
   { '<leader>sk', 'keymaps', 'keymaps' },
   { '<leader>s:', 'command_history', 'command history' },
   { '<leader>s?', 'search_history', 'search history' },
+  { '<leader>sq', 'quickfix', 'the quickfix list' },
+  { '<leader>sB', 'breakpoints', 'breakpoints' },
 }) do
   local lhs, mode, what, word = m[1], m[2], m[3], m[4]
   if vim.fn.mapcheck(lhs, 'n') == '' then

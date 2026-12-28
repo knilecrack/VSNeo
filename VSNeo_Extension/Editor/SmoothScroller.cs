@@ -650,7 +650,17 @@ internal sealed class SmoothScroller
             // with no animation finishes inside ApplyScroll), and with
             // vsneo_wheel_moves_cursor the caret is left off screen on
             // purpose - either way the view went back to where it was.
-            _view.ViewScroller.EnsureSpanVisible(new SnapshotSpan(cursor, 0));
+            // The caret brings its column into view too; a bare line is
+            // revealed at nvim's column, never dragged back to column 0.
+            if (_view.Caret.Position.BufferPosition.GetContainingLine().LineNumber
+                == cursor.GetContainingLine().LineNumber)
+            {
+                _view.Caret.EnsureVisible();
+            }
+            else
+            {
+                _view.ViewScroller.EnsureSpanVisible(new SnapshotSpan(cursor, 0));
+            }
         }
     }
 
@@ -746,14 +756,21 @@ internal sealed class SmoothScroller
     /// </summary>
     private SnapshotPoint? NvimCursorPoint()
     {
+        // Only for the view nvim's window is showing: a glide still running
+        // in a split that was just left (<C-w>l, Ctrl+Tab) would aim at the
+        // other document's line number.
         var state = VSNeo_ExtensionPackage.Session?.State;
         var snapshot = _view.TextSnapshot;
-        if (state == null || snapshot == null || state.CursorLine < 0 || state.CursorLine >= snapshot.LineCount)
+        if (state == null || snapshot == null || !_view.HasAggregateFocus
+            || TextViewCreationListener.SwitchingNvimBuffer
+            || state.CursorLine < 0 || state.CursorLine >= snapshot.LineCount)
         {
             return null;
         }
 
-        return snapshot.GetLineFromLineNumber(state.CursorLine).Start;
+        var line = snapshot.GetLineFromLineNumber(state.CursorLine);
+        int column = Infrastructure.ColumnMapper.ByteToChar(line, Math.Max(0, state.CursorColumnByte));
+        return line.Start + Math.Max(0, Math.Min(column, line.Length));
     }
 
     // False only when the layout says so: unreadable mid-layout counts as

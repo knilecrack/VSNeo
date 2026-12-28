@@ -438,6 +438,18 @@ _G.vsneo = {
       if viewport.vs_owns() and caret_visible and (last_full or 0) > 0 and (first_full or 0) > 0 then
         if first_full > last then first_full = last end
         if last_full > last then last_full = last end
+        -- 'scrolloff' is capped at half the rows really shown, as Visual
+        -- Studio capped it when it placed the caret; capped at half of
+        -- nvim's taller window, scrolloff=999 pulled the cursor back a line
+        -- or two after every j.
+        local shown, l = 0, first_full
+        while l < last_full and shown < height do
+          local below = rows_from(l, 1)
+          if below <= l then break end
+          l = below
+          shown = shown + 1
+        end
+        so = math.min(so, math.floor(shown / 2))
         lo = first_full > 1 and rows_from(first_full, so) or 1
         local full_end = vim.fn.foldclosedend(last_full)
         if full_end == -1 then full_end = last_full end

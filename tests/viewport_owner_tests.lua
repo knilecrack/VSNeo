@@ -181,6 +181,13 @@ else
   t.eq(r, true, 'owner vs: note_viewport after a wheel scroll should be accepted')
   t.eq(vim.fn.line('.'), 65, 'owner vs: a caret on the top row moves out of scrolloff')
   t.eq(vim.fn.line('w0'), 60, 'owner vs: and the window is the one Visual Studio shows')
+
+  -- a huge scrolloff is capped at half the rows shown (36 here), not at
+  -- half of nvim's taller window (40)
+  vim.wo.scrolloff = 999
+  vim.api.nvim_win_set_cursor(0, { 39, 0 })
+  vsneo.note_viewport(21, 40, 39, 0, true, 39, 0, 0, 21, 56)
+  t.eq(vim.fn.line('.'), 39, 'owner vs: scrolloff=999 leaves a caret centred in the rows shown')
   vim.wo.scrolloff = 0
 
   -- a scroll command that moved nothing refuses a topline once, not forever

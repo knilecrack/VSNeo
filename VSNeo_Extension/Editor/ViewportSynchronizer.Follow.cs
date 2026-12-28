@@ -258,7 +258,16 @@ internal sealed partial class ViewportSynchronizer
                     {
                         int centred = CentredTop(view, toLine, glideRows);
                         Infrastructure.Log.Key("viewport: revealing caret line " + toLine + " mid-glide, centred at top " + centred);
-                        _ = scroller.ScrollTo(centred);
+                        if (!scroller.ScrollTo(centred))
+                        {
+                            // No animation for nvim's scrolls, only the edge
+                            // glide that was running: placed at once.
+                            scroller.Cancel();
+                            view.DisplayTextLineContainingBufferPosition(
+                                view.TextSnapshot.GetLineFromLineNumber(centred).Start, 0.0, ViewRelativePosition.Top);
+                            view.Caret.EnsureVisible();
+                        }
+
                         return;
                     }
                 }

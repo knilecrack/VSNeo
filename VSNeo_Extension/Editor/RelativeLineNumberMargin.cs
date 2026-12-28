@@ -310,7 +310,20 @@ internal sealed partial class RelativeLineNumberMargin : FrameworkElement, IWpfT
         {
             InvalidateVisual();
         }
+
+        // The width was measured for the line count of that moment: a file
+        // growing past 99 or 999 lines kept the narrower margin, and the
+        // cursor line's number was cut off.
+        if (_active && Digits() != _measuredDigits)
+        {
+            InvalidateMeasure();
+        }
     }
+
+    private int _measuredDigits;
+
+    private int Digits() =>
+        Math.Max(2, (_view.TextSnapshot?.LineCount ?? 0).ToString(CultureInfo.InvariantCulture).Length);
 
     protected override Size MeasureOverride(Size availableSize)
     {
@@ -320,8 +333,7 @@ internal sealed partial class RelativeLineNumberMargin : FrameworkElement, IWpfT
         }
 
         // Width needs to fit the largest absolute line number.
-        int lineCount = _view.TextSnapshot?.LineCount ?? 0;
-        int digits = Math.Max(2, lineCount.ToString(CultureInfo.InvariantCulture).Length);
+        int digits = _measuredDigits = Digits();
 
         var probe = new FormattedText(
             new string('0', digits),

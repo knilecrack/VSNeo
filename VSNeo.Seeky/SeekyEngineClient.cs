@@ -147,7 +147,9 @@ internal sealed partial class SeekyEngineClient : IDisposable
         return ReadFiles(r);
     }
 
-    internal async Task<GrepResult> GrepAsync(string query, GrepMode mode, int max, CancellationToken ct)
+    /// <param name="definitionsOnly">Only lines that declare something; max then counts those.</param>
+    internal async Task<GrepResult> GrepAsync(
+        string query, GrepMode mode, int max, CancellationToken ct, bool definitionsOnly = false)
     {
         JsonElement r = await CallAsync(
             "grep",
@@ -162,6 +164,10 @@ internal sealed partial class SeekyEngineClient : IDisposable
                     _ => "plain",
                 });
                 w.WriteNumber("max", max);
+                if (definitionsOnly)
+                {
+                    w.WriteBoolean("defs", true);
+                }
             },
             ct).ConfigureAwait(false);
 

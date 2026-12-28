@@ -32,12 +32,13 @@ internal static partial class SeekyPickerController
                     string mode = GetString(doc.RootElement, "mode") ?? "files";
                     string grepMode = GetString(doc.RootElement, "grepMode") ?? "plain";
                     string fileMode = GetString(doc.RootElement, "fileMode") ?? "fuzzy";
+                    bool defsOnly = GetBool(doc.RootElement, "defsOnly");
                     SeekyLog.Info($"WebMessageReceived: search mode={mode} grepMode={grepMode} fileMode={fileMode} query length {query.Length}");
 
                     // On the thread pool: fff native calls never run on the UI thread (a
                     // symbol sweep can hold the client's gate for seconds). No debounce
                     // here — the page debounces per keystroke before sending.
-                    _ = Task.Run(() => HandleSearchAsync(query, mode, grepMode, fileMode));
+                    _ = Task.Run(() => HandleSearchAsync(query, mode, grepMode, fileMode, defsOnly));
                     break;
                 }
 

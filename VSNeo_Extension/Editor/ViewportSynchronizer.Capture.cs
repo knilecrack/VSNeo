@@ -80,6 +80,8 @@ internal sealed partial class ViewportSynchronizer
     // backwards in the middle of a held j.
     private int _tracedTop = -1;
     private int _tracedCut;
+    private int _tracedGen0 = GC.CollectionCount(0);
+    private int _tracedGen2 = GC.CollectionCount(2);
 
     [System.Diagnostics.Conditional("DEBUG")]
     private void TraceLayout()
@@ -100,9 +102,17 @@ internal sealed partial class ViewportSynchronizer
         }
 
         int caret = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber;
+
+        // Collections since the last traced layout: a pause that stops every
+        // thread shows as a gap in the log with one of these after it.
+        int gen0 = GC.CollectionCount(0), gen2 = GC.CollectionCount(2);
         Infrastructure.Log.Key("layout: top " + _tracedTop + " -> " + top + ", " + cut + " px cut, caret line "
             + caret + ", bottom " + lines.LastVisibleLine.Start.GetContainingLine().LineNumber
-            + (top < _tracedTop ? " BACK" : ""));
+            + (top < _tracedTop ? " BACK" : "")
+            + (gen0 != _tracedGen0 ? ", " + (gen0 - _tracedGen0) + " gc" : "")
+            + (gen2 != _tracedGen2 ? ", " + (gen2 - _tracedGen2) + " gen2" : ""));
+        _tracedGen0 = gen0;
+        _tracedGen2 = gen2;
         _tracedTop = top;
         _tracedCut = cut;
     }

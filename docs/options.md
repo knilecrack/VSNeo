@@ -812,6 +812,7 @@ A Tools > Options value always wins over its variable; the full order is under
 | `VSNEO_NVIM_PATH` | Full path to `nvim.exe`, or the folder it is in, when Tools > Options > VSNeo > Neovim path is empty and it is not on `PATH`. |
 | `VSNEO_CONFIG` | The Neovim config directory when Tools > Options > VSNeo > Config directory is empty. Default `%LOCALAPPDATA%\vsneo`. |
 | `VSNEO_TRACE_KEYS` | `1` logs every key decision to `%TEMP%\vsneo.log` (diagnostics). |
+| `VSNEO_TRACE_STALLS` | `1`, Debug builds only: logs what the UI thread was running when it failed to answer within 50 ms (`ui stall sample:`). Suspends that thread to read its stack, which can hang Visual Studio; set it for one diagnostic run, not for daily use. |
 
 ## Presets
 

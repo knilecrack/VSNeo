@@ -197,5 +197,87 @@ internal static class Perf
                 Volatile.Write(ref s_probeOutstanding, 0);
             }
         }, null, ProbeIntervalMs, ProbeIntervalMs);
+        StartStallSampler(dispatcher);
+    }
+
+    // ---------------------------------------------------------------- stall sampler
+
+    private static int s_beatPending;
+
+    /// <summary>
+    /// Debug builds with VSNEO_TRACE_STALLS=1: says what the UI thread was
+    /// running during a stall, which the watchdog cannot. A thread of its own
+    /// posts a beat at Send priority every 50 ms; one still unanswered after
+    /// that has the UI thread's managed stack taken (suspended for the walk
+    /// only, named after it resumed) and logged with the stall's length.
+    /// Diagnostic only: suspending a thread can deadlock on a lock it holds,
+    /// so this never runs unless asked for.
+    /// </summary>
+    [System.Diagnostics.Conditional("DEBUG")]
+    private static void StartStallSampler(Dispatcher dispatcher)
+    {
+        if (Environment.GetEnvironmentVariable("VSNEO_TRACE_STALLS") != "1")
+        {
+            return;
+        }
+
+        var ui = dispatcher.Thread;
+        Action beat = () => Volatile.Write(ref s_beatPending, 0);
+        var sampler = new Thread(() =>
+        {
+            while (!dispatcher.HasShutdownStarted)
+            {
+                long sent = Now;
+                int gen2 = Gen2(), ephemeral = Ephemeral();
+                Volatile.Write(ref s_beatPending, 1);
+                try
+                {
+#pragma warning disable VSTHRD001 // the priority is the point: Send jumps the queue
+                    _ = dispatcher.BeginInvoke(DispatcherPriority.Send, beat);
+#pragma warning restore VSTHRD001
+                }
+                catch
+                {
+                    return;
+                }
+
+                Thread.Sleep(50);
+                if (Volatile.Read(ref s_beatPending) == 0)
+                {
+                    continue;
+                }
+
+                System.Diagnostics.StackTrace? stack = null;
+                try
+                {
+#pragma warning disable CS0618 // Suspend/Resume and StackTrace(Thread): the only in-process way to read another thread's stack
+                    ui.Suspend();
+                    try
+                    {
+                        stack = new System.Diagnostics.StackTrace(ui, false);
+                    }
+                    finally
+                    {
+                        ui.Resume();
+                    }
+#pragma warning restore CS0618
+                }
+                catch
+                {
+                    // Not suspendable right now: the length is still logged.
+                }
+
+                while (Volatile.Read(ref s_beatPending) == 1 && !dispatcher.HasShutdownStarted)
+                {
+                    Thread.Sleep(5);
+                }
+
+                var frames = (stack?.ToString() ?? "   (no stack)").Split(new[] { '\n' }, 31);
+                Log.Write("ui stall sample: " + F1(Ms(sent, Now)) + " ms" + GcNote(gen2, ephemeral) + "\n"
+                    + string.Join("\n", frames, 0, Math.Min(30, frames.Length)).TrimEnd());
+            }
+        })
+        { IsBackground = true, Name = "VSNeo stall sampler" };
+        sampler.Start();
     }
 }

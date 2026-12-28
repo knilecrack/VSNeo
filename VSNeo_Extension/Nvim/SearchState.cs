@@ -59,10 +59,26 @@ internal sealed class SearchState
             return;
         }
 
-        MatchesBefore = Math.Max(0, NvimStateHub.ToInt(args[0]));
-        Total = Math.Max(0, NvimStateHub.ToInt(args[1]));
-        TotalIncomplete = NvimStateHub.ToInt(args[2]) != 0;
+        int before = Math.Max(0, NvimStateHub.ToInt(args[0]));
+        int total = Math.Max(0, NvimStateHub.ToInt(args[1]));
+        bool incomplete = NvimStateHub.ToInt(args[2]) != 0;
+        if (before != MatchesBefore || total != Total || incomplete != TotalIncomplete)
+        {
+            _countChanged = true;
+        }
+
+        MatchesBefore = before;
+        Total = total;
+        TotalIncomplete = incomplete;
     }
+
+    // Set when a count arrives that differs from the one drawn. The count
+    // always comes right before its matches, and an unchanged match list
+    // fires nothing - but the chip still has to redraw: an edit above the
+    // scanned range moves MatchesBefore without moving a match on screen, and
+    // a count the companion skipped while typing arrives later with the same
+    // matches.
+    private bool _countChanged;
 
     /// <summary>
     /// vsneo_search_matches carries the matches computed by the Lua companion:
@@ -75,6 +91,7 @@ internal sealed class SearchState
             MatchesBefore = 0;
             Total = -1;
             TotalIncomplete = false;
+            _countChanged = false;
             if (Matches.Count != 0)
             {
                 Matches = Array.Empty<SearchMatch>();
@@ -112,12 +129,13 @@ internal sealed class SearchState
                 }
             }
 
-            if (same)
+            if (same && !_countChanged)
             {
                 return;
             }
         }
 
+        _countChanged = false;
         Matches = matches;
         MatchesChanged?.Invoke();
     }

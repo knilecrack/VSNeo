@@ -57,6 +57,33 @@ vim.api.nvim_exec_autocmds('CursorMoved', {})
 vim.wait(150)
 t.eq(last_matches(), nil, 'a move within the scanned range should not rescan')
 
+-- A pattern with an empty match first on the line still gets the rest of
+-- the line: matchbufline alone stopped at the empty one.
+vim.fn.setreg('/', [[foo\|^]])
+trigger('TextChanged')
+m = last_matches()
+local on_line = {}
+for _, x in ipairs(m) do
+  if x[1] == 4000 then on_line[#on_line + 1] = x[2] .. '-' .. x[3] end
+end
+t.eq(table.concat(on_line, ' '), '0-0 2-5', 'empty match, then the real one on the same line')
+vim.fn.setreg('/', 'foo')
+
+-- 'ignorecase' changes the count without an edit; the cached count must not
+-- outlive it.
+local function total()
+  local r = t.report(h, 'vsneo_search_count')
+  return r and r[3] or nil
+end
+vim.api.nvim_buf_set_lines(0, 4000, 4001, false, { 'x FOO 4001' })
+trigger('TextChanged')
+t.eq(total(), 4999, 'case-sensitive count skips FOO')
+vim.o.ignorecase = true
+trigger('TextChanged')
+t.eq(total(), 5000, 'ignorecase recounts with no edit')
+vim.o.ignorecase = false
+vim.api.nvim_buf_set_lines(0, 4000, 4001, false, { 'x foo 4001' })
+
 -- :nohlsearch still clears.
 vim.v.hlsearch = 0
 trigger('TextChanged')

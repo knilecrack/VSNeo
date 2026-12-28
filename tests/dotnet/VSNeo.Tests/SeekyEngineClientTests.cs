@@ -65,6 +65,15 @@ public class SeekyEngineClientTests
         var range = Assert.Single(hit.Ranges);
         Assert.Equal("internal sealed partial class SeekyEngineClient", hit.Text.Substring(range.Start, range.End - range.Start));
 
+        // Definitions only: the class's own declarations, none of the lines that merely use it.
+        var all = await client.GrepAsync("SeekyEngineClient", SeekyEngineClient.GrepMode.Plain, 100, cts.Token);
+        var defs = await client.GrepAsync("SeekyEngineClient", SeekyEngineClient.GrepMode.Plain, 100, cts.Token, definitionsOnly: true);
+        Assert.NotEmpty(defs.Matches);
+        Assert.True(defs.Matches.Count < all.Matches.Count, $"{defs.Matches.Count} definitions of {all.Matches.Count} matches");
+        Assert.All(defs.Matches, m => Assert.True(m.IsDefinition, m.Text));
+        Assert.Contains(defs.Matches, m => m.Text.Contains("internal sealed partial class SeekyEngineClient"));
+        Assert.DoesNotContain(defs.Matches, m => m.Text.Contains("new SeekyEngineClient("));
+
         var badRegex = await client.GrepAsync("[unclosed", SeekyEngineClient.GrepMode.Regex, 5, cts.Token);
         Assert.NotNull(badRegex.RegexFallbackError);
 

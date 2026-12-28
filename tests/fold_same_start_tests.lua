@@ -39,4 +39,58 @@ t.eq(vim.fn.foldclosed(14), 12, 'the inner fold is closed')
 t.eq(vim.fn.foldclosedend(12), 16, 'up to its own end')
 t.eq(vim.fn.foldclosed(20), -1, 'the enclosing region stays open')
 
+-- The larger region reaches nvim through fold_closed alone (zf on one
+-- line, then v4jzf over it): nvim holds only the one-line fold, so the
+-- region is created, and recorded beside the one-liner, not over it.
+vsneo.folds_set(path, { 30, 40, false })
+vsneo.fold_closed(path, 1, 1)
+vsneo.fold_closed(path, 1, 5)
+t.eq(vim.fn.foldclosed(3), 1, 'created: the five-line fold is closed')
+t.eq(vim.fn.foldclosedend(1), 5, 'created: up to line 5')
+vim.api.nvim_win_set_cursor(0, { 1, 0 })
+feed('j')
+t.eq(vim.fn.line('.'), 6, 'created: j leaves the fold')
+
+-- Expanding in Visual Studio opens it whatever order the entries are in,
+-- and with no cursor move in between; collapsing again closes it again.
+vsneo.folds_set(path, { 1, 1, false, 1, 5, false })
+vsneo.fold_closed(path, 1, 5)
+vsneo.fold_opened(path, 1)
+t.eq(vim.fn.foldclosed(1), -1, 'opened with no push in between')
+vsneo.fold_closed(path, 1, 5)
+t.eq(vim.fn.foldclosedend(1), 5, 'closed a second time')
+vim.api.nvim_win_set_cursor(0, { 20, 0 })
+feed('j')
+vsneo.fold_opened(path, 1)
+t.eq(vim.fn.foldclosed(1), -1, 'opened after a push')
+vsneo.fold_closed(path, 1, 5)
+t.eq(vim.fn.foldclosedend(1), 5, 'closed after open, push, open')
+
+-- Three on one line: each close reaches its own end.
+vsneo.folds_set(path, { 1, 1, false, 1, 3, false, 1, 5, false })
+vsneo.fold_closed(path, 1, 3)
+t.eq(vim.fn.foldclosedend(1), 3, 'three: the middle one closes')
+feed('j')
+vsneo.fold_opened(path, 1)
+t.eq(vim.fn.foldclosed(1), -1, 'three: and opens')
+vsneo.fold_closed(path, 1, 5)
+t.eq(vim.fn.foldclosedend(1), 5, 'three: the outer one closes')
+vsneo.fold_opened(path, 1)
+
+-- The full rebuild (every document switch, 400 ms after an edit) closes
+-- the larger one too, in either order.
+vsneo.folds_set(path, { 1, 1, false, 1, 5, true })
+t.eq(vim.fn.foldclosedend(1), 5, 'rebuild: the larger fold is closed')
+vsneo.folds_set(path, { 1, 5, true, 1, 1, false })
+t.eq(vim.fn.foldclosedend(1), 5, 'rebuild: in the other order too')
+
+-- A shorter fold already closed on the same line does not stand in for it.
+vsneo.folds_set(path, { 1, 2, false, 1, 5, false })
+vsneo.fold_closed(path, 1, 2)
+t.eq(vim.fn.foldclosedend(1), 2, 'shorter: closed first')
+vsneo.fold_closed(path, 1, 5)
+t.eq(vim.fn.foldclosedend(1), 5, 'shorter: the larger one closes over it')
+vsneo.fold_opened(path, 1)
+t.eq(vim.fn.foldclosedend(1), 2, 'shorter: expanding the larger one leaves the shorter closed')
+
 print('fold_same_start_tests: ALL OK')

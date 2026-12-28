@@ -1279,6 +1279,13 @@ _G.vsneo = {
     if k == 'n' then so = math.min(vim.wo.scrolloff, math.floor((height - 1) / 2)) end
 
     local row = caretline
+    -- Visual Studio owns the viewport and the caret is on screen: it put
+    -- the caret there itself, padding included (RevealCaret), and nvim's
+    -- rows are not the view's - the first line is cut off after an edge
+    -- step, CodeLens rows take room. The clamp read a caret on the view's
+    -- last row as inside 'scrolloff' and moved it up; the held j behind it
+    -- only brought it back.
+    if viewport.vs_owns() and caret_visible then so = 0 end
     if (not caret_visible or so > 0) and not viewport.native_owned() then
       -- The window's extent in rows: a closed fold is one row, so
       -- 'topline + height - 1' put the bottom edge short of the truth whenever

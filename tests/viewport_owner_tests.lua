@@ -163,6 +163,17 @@ else
   t.eq(r, true, 'owner vs: note_viewport should accept a stale known_top')
   t.eq(vim.fn.line('w0'), 45, 'owner vs: note_viewport should place the window')
 
+  -- a caret Visual Studio placed on its bottom row stays there: the view's
+  -- first line is cut off after an edge step, so by nvim's row count the
+  -- caret sits in the 'scrolloff' rows. Moved up for it, the held j that
+  -- follows only brought it back - a key with no step
+  vim.wo.scrolloff = 1
+  vim.api.nvim_win_set_cursor(0, { 54, 0 })
+  r = vsneo.note_viewport(45, 10, 54, 0, true, 54, 0, 0)
+  t.eq(r, true, 'owner vs: note_viewport with the caret on the bottom row should be accepted')
+  t.eq(vim.fn.line('.'), 54, 'owner vs: a visible caret in the scrolloff rows is not moved')
+  vim.wo.scrolloff = 0
+
 end
 
 vim.g.vsneo_viewport_owner = nil

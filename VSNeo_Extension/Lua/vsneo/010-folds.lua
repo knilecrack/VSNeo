@@ -553,23 +553,39 @@ do
     takes_arg[vim.api.nvim_replace_termcodes(k, true, false, true)] = true
   end
   local argument = false
+  -- ... unless the key is itself the second key of a command: after g only
+  -- ' ` and r take one (gt, gf, gm, g] do not), and after i or a in visual
+  -- or operator-pending mode it names a text object (di", yi', vi[, dit).
+  -- Armed there, the z of the zz typed next was swallowed as an argument and
+  -- the second z read as the start of a z command.
+  local after_g, object = false, false
+  local g_arg = { ["'"] = true, ['`'] = true, r = true }
 
   -- Classifies one key, as on_key sees it, before nvim acts on it.
   local function note_scroll_key(key)
-    local k = vim.api.nvim_get_mode().mode:sub(1, 1)
+    local mode = vim.api.nvim_get_mode().mode
+    local k = mode:sub(1, 1)
     if k ~= 'n' and k ~= 'v' and k ~= 'V' and k ~= '\22' then
-      viewport.cmd, after_z, argument = false, false, false
+      viewport.cmd, after_z, argument, after_g, object = false, false, false, false, false
       return
     end
     if argument then
-      viewport.cmd, after_z, argument = false, false, false
+      viewport.cmd, after_z, argument, after_g, object = false, false, false, false, false
       return
     end
     viewport.cmd = scroll_keys[key] == true or (after_z and z_scroll[key] == true)
     -- q takes a register only when it starts a recording.
-    argument = not after_z
-      and (takes_arg[key] == true or (key == 'q' and vim.fn.reg_recording() == ''))
-    after_z = not after_z and key == 'z'
+    local arms = takes_arg[key] == true or (key == 'q' and vim.fn.reg_recording() == '')
+    if object then
+      arms = false
+    elseif after_g then
+      arms = g_arg[key] == true
+    end
+    argument = not after_z and arms
+    local second = after_z or after_g or object
+    after_z = not second and key == 'z'
+    after_g = not second and key == 'g'
+    object = not second and (key == 'i' or key == 'a') and (k ~= 'n' or mode:sub(1, 2) == 'no')
   end
 
   -- Cancelling a search puts nvim's cursor and window back where they were.

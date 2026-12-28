@@ -71,6 +71,17 @@ internal sealed class SmoothScroller
     /// </summary>
     public bool IsHeadedFor(int editLine) => _animating && !_wheel && VisualLineOf(editLine) == _target;
 
+    /// <summary>The buffer line a running glide will put on the top row; -1 with none, or the wheel's.</summary>
+    public int TargetTopLine()
+    {
+        if (!_animating || _wheel)
+        {
+            return -1;
+        }
+
+        return EditPointOfVisualLine(_target)?.GetContainingLine().LineNumber ?? -1;
+    }
+
     /// <summary>
     /// Animates the view so <paramref name="editLine"/> ends up as the top
     /// line. False when animation is off or pointless; the caller then
@@ -628,14 +639,18 @@ internal sealed class SmoothScroller
             }
         }
         else if (VSNeo_ExtensionPackage.Session?.State?.Mode != Nvim.VimMode.Visual
-            && !CaretLineFullyVisible())
+            && NvimCursorPoint() is SnapshotPoint cursor && !LineFullyVisible(cursor))
         {
             // nvim's own scroll (G, <C-d>) lands on nvim's topline, and
             // nvim's window always holds its cursor - but the view can hold
             // fewer rows than that window (CodeLens), and EnsureVisible stood
             // aside for the glide: G left the last lines, the caret with
-            // them, under the bottom edge.
-            _view.Caret.EnsureVisible();
+            // them, under the bottom edge. nvim's cursor, not the caret: the
+            // caret update of the same push lands after this (a far jump
+            // with no animation finishes inside ApplyScroll), and with
+            // vsneo_wheel_moves_cursor the caret is left off screen on
+            // purpose - either way the view went back to where it was.
+            _view.ViewScroller.EnsureSpanVisible(new SnapshotSpan(cursor, 0));
         }
     }
 
@@ -660,9 +675,9 @@ internal sealed class SmoothScroller
         try
         {
             var lines = _view.TextViewLines;
-            var caret = _view.Caret.Position.BufferPosition;
             var targetPoint = EditPointOfVisualLine(_target);
             if (lines == null || lines.Count == 0 || targetPoint == null
+                || NvimCursorPoint() is not SnapshotPoint caret
                 || lines.FormattedSpan.Snapshot != caret.Snapshot)
             {
                 return;
@@ -711,7 +726,11 @@ internal sealed class SmoothScroller
                 return;   // above the target: not this side's to fix
             }
 
-            int wanted = Math.Min(maxVisual, caretVisual + Math.Max(0, state.Scrolloff));
+            // 'scrolloff' as nvim applies it: never more than half the rows
+            // that fit (scrolloff=999 keeps the cursor centred, it does not
+            // ask for 999 rows below it).
+            int pad = Math.Max(0, Math.Min(state.Scrolloff, (lastFull - _target) / 2));
+            int wanted = Math.Min(maxVisual, caretVisual + pad);
             if (wanted > lastFull)
             {
                 _target = Math.Min(maxVisual, _target + (wanted - lastFull));
@@ -721,20 +740,35 @@ internal sealed class SmoothScroller
         catch (ArgumentException) { }
     }
 
+    /// <summary>
+    /// nvim's cursor line in this view's snapshot, as the hub last heard it:
+    /// ahead of the caret, which the same push moves only after its scroll.
+    /// </summary>
+    private SnapshotPoint? NvimCursorPoint()
+    {
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        var snapshot = _view.TextSnapshot;
+        if (state == null || snapshot == null || state.CursorLine < 0 || state.CursorLine >= snapshot.LineCount)
+        {
+            return null;
+        }
+
+        return snapshot.GetLineFromLineNumber(state.CursorLine).Start;
+    }
+
     // False only when the layout says so: unreadable mid-layout counts as
     // visible, so nothing scrolls on a guess.
-    private bool CaretLineFullyVisible()
+    private bool LineFullyVisible(SnapshotPoint point)
     {
         try
         {
             var lines = _view.TextViewLines;
-            var caret = _view.Caret.Position.BufferPosition;
-            if (_view.InLayout || lines == null || lines.Count == 0 || lines.FormattedSpan.Snapshot != caret.Snapshot)
+            if (_view.InLayout || lines == null || lines.Count == 0 || lines.FormattedSpan.Snapshot != point.Snapshot)
             {
                 return true;
             }
 
-            var line = lines.GetTextViewLineContainingBufferPosition(caret);
+            var line = lines.GetTextViewLineContainingBufferPosition(point);
             return line != null
                 && line.VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.FullyVisible;
         }

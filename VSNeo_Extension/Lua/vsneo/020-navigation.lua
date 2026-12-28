@@ -329,7 +329,13 @@ _G.vsneo = {
   -- state; 'deferred' when the mode forbids moving the window (below), so it
   -- re-sends once the mode ends; 'away' when the caret is off screen and the
   -- window stays with it (the default, below); true otherwise.
-  note_viewport = function(topline, height, caretline, caretcol, caret_visible, known_line, known_col, known_top)
+  -- first_full/last_full (1-based, optional, 0 when unknown): the first and
+  -- last lines wholly on screen. Visual Studio's rows are not nvim's - the
+  -- first line is cut off after an edge step, CodeLens rows take room - and
+  -- while it owns the viewport the 'scrolloff' clamp below measures against
+  -- these, not against topline + height.
+  note_viewport = function(topline, height, caretline, caretcol, caret_visible, known_line, known_col, known_top,
+                           first_full, last_full)
     if known_line ~= nil and known_line > 0 then
       local now = vim.api.nvim_win_get_cursor(0)
       if now[1] ~= known_line or now[2] ~= known_col then
@@ -385,10 +391,16 @@ _G.vsneo = {
       if not viewport.vs_owns() then
         vs_top = w0
         return false
-      elseif viewport.native or viewport.cmd then
+      elseif (viewport.native or viewport.cmd) and viewport.refused ~= w0 then
+        -- Once per line, as above: a scroll command that moved nothing (zz
+        -- on a centred cursor) sends no push to report this line, and
+        -- refused every time, the extension re-sent every 40 ms until the
+        -- next key while nvim's window stayed behind.
+        viewport.refused = w0
         return false
       end
     end
+    viewport.refused = nil
 
     local last = vim.fn.line('$')
     if topline > last then topline = last end
@@ -405,13 +417,6 @@ _G.vsneo = {
     if k == 'n' then so = math.min(vim.wo.scrolloff, math.floor((height - 1) / 2)) end
 
     local row = caretline
-    -- Visual Studio owns the viewport and the caret is on screen: it put
-    -- the caret there itself, padding included (RevealCaret), and nvim's
-    -- rows are not the view's - the first line is cut off after an edge
-    -- step, CodeLens rows take room. The clamp read a caret on the view's
-    -- last row as inside 'scrolloff' and moved it up; the held j behind it
-    -- only brought it back.
-    if viewport.vs_owns() and caret_visible then so = 0 end
     if (not caret_visible or so > 0) and not viewport.native_owned() then
       -- The window's extent in rows: a closed fold is one row, so
       -- 'topline + height - 1' put the bottom edge short of the truth whenever
@@ -425,6 +430,19 @@ _G.vsneo = {
       local bot_end = vim.fn.foldclosedend(botline)
       if bot_end == -1 then bot_end = botline end
       local hi = bot_end < last and rows_from(botline, -so) or last
+      -- Visual Studio owns the viewport and the caret is on screen: the
+      -- rows that count are the ones it really shows. By nvim's count a
+      -- caret Visual Studio had just placed on its last padded row sat
+      -- inside 'scrolloff'; moved up for it, the held j behind it only
+      -- brought it back - a key with no step.
+      if viewport.vs_owns() and caret_visible and (last_full or 0) > 0 and (first_full or 0) > 0 then
+        if first_full > last then first_full = last end
+        if last_full > last then last_full = last end
+        lo = first_full > 1 and rows_from(first_full, so) or 1
+        local full_end = vim.fn.foldclosedend(last_full)
+        if full_end == -1 then full_end = last_full end
+        hi = full_end < last and rows_from(last_full, -so) or last
+      end
       if lo > hi then lo = hi end
       if row < lo then row = lo end
       if row > hi then row = hi end

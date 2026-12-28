@@ -814,23 +814,39 @@ do
     takes_arg[vim.api.nvim_replace_termcodes(k, true, false, true)] = true
   end
   local argument = false
+  -- ... unless the key is itself the second key of a command: after g only
+  -- ' ` and r take one (gt, gf, gm, g] do not), and after i or a in visual
+  -- or operator-pending mode it names a text object (di", yi', vi[, dit).
+  -- Armed there, the z of the zz typed next was swallowed as an argument and
+  -- the second z read as the start of a z command.
+  local after_g, object = false, false
+  local g_arg = { ["'"] = true, ['`'] = true, r = true }
 
   -- Classifies one key, as on_key sees it, before nvim acts on it.
   local function note_scroll_key(key)
-    local k = vim.api.nvim_get_mode().mode:sub(1, 1)
+    local mode = vim.api.nvim_get_mode().mode
+    local k = mode:sub(1, 1)
     if k ~= 'n' and k ~= 'v' and k ~= 'V' and k ~= '\22' then
-      viewport.cmd, after_z, argument = false, false, false
+      viewport.cmd, after_z, argument, after_g, object = false, false, false, false, false
       return
     end
     if argument then
-      viewport.cmd, after_z, argument = false, false, false
+      viewport.cmd, after_z, argument, after_g, object = false, false, false, false, false
       return
     end
     viewport.cmd = scroll_keys[key] == true or (after_z and z_scroll[key] == true)
     -- q takes a register only when it starts a recording.
-    argument = not after_z
-      and (takes_arg[key] == true or (key == 'q' and vim.fn.reg_recording() == ''))
-    after_z = not after_z and key == 'z'
+    local arms = takes_arg[key] == true or (key == 'q' and vim.fn.reg_recording() == '')
+    if object then
+      arms = false
+    elseif after_g then
+      arms = g_arg[key] == true
+    end
+    argument = not after_z and arms
+    local second = after_z or after_g or object
+    after_z = not second and key == 'z'
+    after_g = not second and key == 'g'
+    object = not second and (key == 'i' or key == 'a') and (k ~= 'n' or mode:sub(1, 2) == 'no')
   end
 
   -- Cancelling a search puts nvim's cursor and window back where they were.
@@ -1203,7 +1219,13 @@ _G.vsneo = {
   -- state; 'deferred' when the mode forbids moving the window (below), so it
   -- re-sends once the mode ends; 'away' when the caret is off screen and the
   -- window stays with it (the default, below); true otherwise.
-  note_viewport = function(topline, height, caretline, caretcol, caret_visible, known_line, known_col, known_top)
+  -- first_full/last_full (1-based, optional, 0 when unknown): the first and
+  -- last lines wholly on screen. Visual Studio's rows are not nvim's - the
+  -- first line is cut off after an edge step, CodeLens rows take room - and
+  -- while it owns the viewport the 'scrolloff' clamp below measures against
+  -- these, not against topline + height.
+  note_viewport = function(topline, height, caretline, caretcol, caret_visible, known_line, known_col, known_top,
+                           first_full, last_full)
     if known_line ~= nil and known_line > 0 then
       local now = vim.api.nvim_win_get_cursor(0)
       if now[1] ~= known_line or now[2] ~= known_col then
@@ -1259,10 +1281,16 @@ _G.vsneo = {
       if not viewport.vs_owns() then
         vs_top = w0
         return false
-      elseif viewport.native or viewport.cmd then
+      elseif (viewport.native or viewport.cmd) and viewport.refused ~= w0 then
+        -- Once per line, as above: a scroll command that moved nothing (zz
+        -- on a centred cursor) sends no push to report this line, and
+        -- refused every time, the extension re-sent every 40 ms until the
+        -- next key while nvim's window stayed behind.
+        viewport.refused = w0
         return false
       end
     end
+    viewport.refused = nil
 
     local last = vim.fn.line('$')
     if topline > last then topline = last end
@@ -1279,13 +1307,6 @@ _G.vsneo = {
     if k == 'n' then so = math.min(vim.wo.scrolloff, math.floor((height - 1) / 2)) end
 
     local row = caretline
-    -- Visual Studio owns the viewport and the caret is on screen: it put
-    -- the caret there itself, padding included (RevealCaret), and nvim's
-    -- rows are not the view's - the first line is cut off after an edge
-    -- step, CodeLens rows take room. The clamp read a caret on the view's
-    -- last row as inside 'scrolloff' and moved it up; the held j behind it
-    -- only brought it back.
-    if viewport.vs_owns() and caret_visible then so = 0 end
     if (not caret_visible or so > 0) and not viewport.native_owned() then
       -- The window's extent in rows: a closed fold is one row, so
       -- 'topline + height - 1' put the bottom edge short of the truth whenever
@@ -1299,6 +1320,19 @@ _G.vsneo = {
       local bot_end = vim.fn.foldclosedend(botline)
       if bot_end == -1 then bot_end = botline end
       local hi = bot_end < last and rows_from(botline, -so) or last
+      -- Visual Studio owns the viewport and the caret is on screen: the
+      -- rows that count are the ones it really shows. By nvim's count a
+      -- caret Visual Studio had just placed on its last padded row sat
+      -- inside 'scrolloff'; moved up for it, the held j behind it only
+      -- brought it back - a key with no step.
+      if viewport.vs_owns() and caret_visible and (last_full or 0) > 0 and (first_full or 0) > 0 then
+        if first_full > last then first_full = last end
+        if last_full > last then last_full = last end
+        lo = first_full > 1 and rows_from(first_full, so) or 1
+        local full_end = vim.fn.foldclosedend(last_full)
+        if full_end == -1 then full_end = last_full end
+        hi = full_end < last and rows_from(last_full, -so) or last
+      end
       if lo > hi then lo = hi end
       if row < lo then row = lo end
       if row > hi then row = hi end

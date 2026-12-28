@@ -44,6 +44,12 @@ internal sealed partial class ViewportSynchronizer
     private int _pendingCaretCol;
     private int _pendingCaretVisible;
 
+    // The first and last lines wholly on screen, -1 when not read off a
+    // layout (a wheel glide's estimate): what note_viewport's 'scrolloff'
+    // clamp measures against while Visual Studio owns the viewport.
+    private int _pendingFirstFull = -1;
+    private int _pendingLastFull = -1;
+
     // What NoteWheelTarget guessed for the caret (0/1), -1 for no guess.
     private int _wheelCaretVisible = -1;
     private int _pendingLineCount;

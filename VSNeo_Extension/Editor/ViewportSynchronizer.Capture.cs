@@ -136,6 +136,8 @@ internal sealed partial class ViewportSynchronizer
         _pendingHeight = HeightInRows(view);
         _pendingWidth = EstimateWidth(view);
         _pendingTop = lines.FirstVisibleLine.Start.GetContainingLine().LineNumber;
+        _pendingFirstFull = FirstFullyVisibleLine(lines);
+        _pendingLastFull = LastFullyVisibleLine(lines);
         var caretPos = view.Caret.Position.BufferPosition;
         var caretLine = caretPos.GetContainingLine();
         _pendingCaretLine = caretLine.LineNumber;
@@ -193,6 +195,8 @@ internal sealed partial class ViewportSynchronizer
         _pendingHeight = height;
         _pendingWidth = EstimateWidth(view);
         _pendingTop = topLine;
+        _pendingFirstFull = -1;
+        _pendingLastFull = -1;
         _pendingCaretLine = caret;
         _pendingCaretCol = ColumnMapper.CharToByte(caretLine, caretPos.Position - caretLine.Start.Position);
         _pendingCaretVisible = visible;
@@ -407,7 +411,8 @@ internal sealed partial class ViewportSynchronizer
                 "nvim_exec_lua",
                 "return vsneo.note_viewport(...)",
                 new object[] { top + 1, height, caret + 1, caretCol, caretInWindow,
-                               knownLine + 1, knownCol, hub.TopLine + 1 });
+                               knownLine + 1, knownCol, hub.TopLine + 1,
+                               Volatile.Read(ref _pendingFirstFull) + 1, Volatile.Read(ref _pendingLastFull) + 1 });
             Log.Key("viewport: sent top " + top + " caret " + caret + (caretInWindow ? " (visible)" : " (off screen)")
                 + ", nvim cursor " + knownLine + " top " + hub.TopLine);
             _ = request.ContinueWith(t =>

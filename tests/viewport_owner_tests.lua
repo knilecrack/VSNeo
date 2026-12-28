@@ -169,10 +169,41 @@ else
   -- follows only brought it back - a key with no step
   vim.wo.scrolloff = 1
   vim.api.nvim_win_set_cursor(0, { 54, 0 })
-  r = vsneo.note_viewport(45, 10, 54, 0, true, 54, 0, 0)
+  r = vsneo.note_viewport(45, 10, 54, 0, true, 54, 0, 0, 46, 55)
   t.eq(r, true, 'owner vs: note_viewport with the caret on the bottom row should be accepted')
-  t.eq(vim.fn.line('.'), 54, 'owner vs: a visible caret in the scrolloff rows is not moved')
+  t.eq(vim.fn.line('.'), 54, 'owner vs: a caret padded by the rows really shown is not moved')
+
+  -- ... but one the wheel left inside the padding rows moves out of them,
+  -- as after <C-e>: left there, nvim moved its own window instead, unseen
+  vim.wo.scrolloff = 5
+  vim.api.nvim_win_set_cursor(0, { 60, 0 })
+  r = vsneo.note_viewport(60, 20, 60, 0, true, 60, 0, 0, 60, 79)
+  t.eq(r, true, 'owner vs: note_viewport after a wheel scroll should be accepted')
+  t.eq(vim.fn.line('.'), 65, 'owner vs: a caret on the top row moves out of scrolloff')
+  t.eq(vim.fn.line('w0'), 60, 'owner vs: and the window is the one Visual Studio shows')
   vim.wo.scrolloff = 0
+
+  -- a scroll command that moved nothing refuses a topline once, not forever
+  vim.api.nvim_win_set_cursor(0, { 60, 0 })
+  keys('zt')
+  pushed_w0()
+  keys('zt')
+  local at = vim.fn.line('w0')
+  vsneo.note_viewport(at - 3, 20, 60, 0, true, 60, 0, at + 9)
+  t.eq(vsneo.note_viewport(at - 3, 20, 60, 0, true, 60, 0, at + 9), true,
+    'owner vs: a refused topline is accepted the second time')
+
+  -- the key after a text object or a g command is a command again
+  vim.api.nvim_buf_set_lines(0, 59, 60, false, { [=['q' "w" <b>t</b> [x]]=] })
+  for seq, col in pairs({ ['yi"'] = 5, yit = 11, ['yi['] = 18, ["yi'"] = 1, gm = 0 }) do
+    vim.api.nvim_win_set_cursor(0, { 60, col })
+    keys('zb')
+    pushed_w0()
+    keys(seq)
+    t.clear(h)
+    keys('zt')
+    t.eq(pushed_w0(), vim.fn.line('w0') - 1, 'owner vs: zt after ' .. seq .. ' reports the topline')
+  end
 
 end
 

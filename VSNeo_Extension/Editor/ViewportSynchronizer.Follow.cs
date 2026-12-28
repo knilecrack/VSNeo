@@ -242,7 +242,28 @@ internal sealed partial class ViewportSynchronizer
             {
                 int glideRows = HeightInRows(view);
                 int glidePad = Math.Max(0, Math.Min(state.Scrolloff, (glideRows - 1) / 2));
-                SmoothScroller.For(view).EdgeStep(toLine, glidePad, toLine > fromLine);
+                var scroller = SmoothScroller.For(view);
+
+                // Further than half a screen outside the window the glide is
+                // headed for, it is a far jump made mid-glide (n pressed
+                // twice): centred like any other, by retargeting. The edge
+                // step put every second match on the last row.
+                int glideTop = scroller.TargetTopLine();
+                if (glideTop >= 0)
+                {
+                    int outside = toLine < glideTop
+                        ? FoldsIn(view, toLine, glideTop).RowsBetween(toLine, glideTop)
+                        : FoldsIn(view, glideTop, toLine).RowsBetween(glideTop, toLine) - (glideRows - 1);
+                    if (outside > Math.Max(1, glideRows / 2))
+                    {
+                        int centred = CentredTop(view, toLine, glideRows);
+                        Infrastructure.Log.Key("viewport: revealing caret line " + toLine + " mid-glide, centred at top " + centred);
+                        _ = scroller.ScrollTo(centred);
+                        return;
+                    }
+                }
+
+                scroller.EdgeStep(toLine, glidePad, toLine > fromLine);
             }
 
             return;
@@ -303,15 +324,7 @@ internal sealed partial class ViewportSynchronizer
         }
 
         var snapshot = view.TextSnapshot;
-        int top = FoldsIn(view, Math.Max(0, toLine - rows), toLine).LineRowsAbove(toLine, half);
-
-        // Never past the last topline nvim can show (the last line on the
-        // bottom row), as nvim places G: centred there, half the view was
-        // blank, the capture counted it past the end and sent nothing, and
-        // H/M/L worked on a window half a screen off.
-        int lastLine = snapshot.LineCount - 1;
-        int maxTop = FoldsIn(view, Math.Max(0, lastLine - rows), lastLine).LineRowsAbove(lastLine, rows - 1);
-        top = Math.Max(0, Math.Min(top, maxTop));
+        int top = CentredTop(view, toLine, rows);
         Infrastructure.Log.Key("viewport: revealing caret line " + toLine + ", centred at top " + top);
         Volatile.Write(ref _captureStale, 1);
         if (!SmoothScroller.For(view).ScrollTo(top))
@@ -320,6 +333,21 @@ internal sealed partial class ViewportSynchronizer
                 snapshot.GetLineFromLineNumber(top).Start, 0.0, ViewRelativePosition.Top);
             view.Caret.EnsureVisible();
         }
+    }
+
+    /// <summary>The topline that centres <paramref name="toLine"/> in a view of <paramref name="rows"/> rows.</summary>
+    private int CentredTop(IWpfTextView view, int toLine, int rows)
+    {
+        int half = Math.Max(1, rows / 2);
+        int top = FoldsIn(view, Math.Max(0, toLine - rows), toLine).LineRowsAbove(toLine, half);
+
+        // Never past the last topline nvim can show (the last line on the
+        // bottom row), as nvim places G: centred there, half the view was
+        // blank, the capture counted it past the end and sent nothing, and
+        // H/M/L worked on a window half a screen off.
+        int lastLine = view.TextSnapshot.LineCount - 1;
+        int maxTop = FoldsIn(view, Math.Max(0, lastLine - rows), lastLine).LineRowsAbove(lastLine, rows - 1);
+        return Math.Max(0, Math.Min(top, maxTop));
     }
 
     /// <summary>The last line wholly on screen; see FirstFullyVisibleLine.</summary>

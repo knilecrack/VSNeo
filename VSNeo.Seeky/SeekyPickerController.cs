@@ -119,6 +119,7 @@ internal static partial class SeekyPickerController
     private static volatile Tuple<string, List<SeekyLists.Row>>? listCache;
 
     private static int searchGeneration;
+    private static int previewGeneration;
 
     private static CancellationTokenSource? searchCancellation;
 
@@ -159,6 +160,15 @@ internal static partial class SeekyPickerController
             return;
         }
 
+        // A search still running from the previous show (a cold symbol sweep, then Escape)
+        // would post its rows into this one: the page starts most modes empty and sends
+        // nothing until a key is typed. Not for resume, which keeps its list.
+        _ = Interlocked.Increment(ref searchGeneration);
+        if (Interlocked.Exchange(ref searchCancellation, null) is CancellationTokenSource staleSearch)
+        {
+            CancelQuietly(staleSearch); // its owner disposes it
+        }
+
         requestedMode = mode switch
         {
             "files" or "grep" or "git" or "symbols" or "path" or "buffer" or "mixed" => mode,
@@ -188,6 +198,7 @@ internal static partial class SeekyPickerController
         {
             "buffers" => SeekyLists.CaptureBuffers(RelativeToWorkspace),
             "diagnostics" => SeekyLists.CaptureDiagnostics(RelativeToWorkspace),
+            "breakpoints" => SeekyLists.CaptureBreakpoints(RelativeToWorkspace),
             "vscommands" => SeekyLists.CaptureVsCommands(),
             _ => null,
         };
@@ -297,7 +308,7 @@ internal static partial class SeekyPickerController
         w.MessageReceived += OnMessageReceived;
         w.CloseRequested += restoreEditorFocus =>
         {
-            SeekyLog.Info($"CloseRequested ({(restoreEditorFocus ? "Escape" : "focus lost")}) — hiding window");
+            SeekyLog.Info($"CloseRequested ({(restoreEditorFocus ? "dismissed" : "focus moved inside Visual Studio")}) — hiding window");
             HidePopup(restoreEditorFocus);
         };
         window = w;

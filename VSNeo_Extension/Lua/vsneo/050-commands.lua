@@ -69,7 +69,7 @@ end, { desc = 'VSNeo: show extension, Neovim and session diagnostics' })
 -- 'resume' reopens the last picker exactly as it was left.
 local SEEKY_MODES = { 'files', 'grep', 'lines', 'symbols', 'outline', 'git', 'mixed', 'resume',
   'buffers', 'oldfiles', 'marks', 'registers', 'diagnostics', 'keymaps', 'command_history',
-  'search_history', 'vscommands' }
+  'search_history', 'vscommands', 'quickfix', 'breakpoints' }
 vim.api.nvim_create_user_command('Seeky', function(opts)
   local mode, query = opts.args:match('^(%S*)%s*(.*)$')
   if mode == '' then mode = 'files' end
@@ -89,7 +89,7 @@ end, {
   nargs = '*',
   range = true,
   desc = 'VSNeo: Seeky picker (files, grep, lines, symbols, outline, git, mixed, resume, buffers, '
-    .. 'oldfiles, marks, registers, diagnostics, keymaps, command_history, search_history)',
+    .. 'oldfiles, marks, registers, diagnostics, keymaps, command_history, search_history, quickfix, breakpoints)',
   complete = function(lead, line)
     -- Only the first argument is a mode; the rest is free text.
     if line:match('^%S*Seeky%s+%S+%s') then return {} end

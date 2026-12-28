@@ -162,6 +162,17 @@ _G.vsneo = {
           out[#out + 1] = { name = entry, text = '' }
         end
       end
+    elseif mode == 'quickfix' then
+      -- The current list, in its own order. name is the entry's number, which
+      -- is what Enter hands to :cc; entries with no place to go are left out
+      -- but keep their numbers.
+      for i, e in ipairs(vim.fn.getqflist()) do
+        if e.valid == 1 and e.bufnr > 0 then
+          out[#out + 1] = { name = tostring(i), line = e.lnum, col = e.col,
+            path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(e.bufnr), ':p'),
+            text = vim.trim(e.text or '') }
+        end
+      end
     end
     return out
   end,

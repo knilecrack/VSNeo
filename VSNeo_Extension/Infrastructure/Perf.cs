@@ -42,10 +42,21 @@ internal static class Perf
     // time was the heap's, not the handler's. A counter read, no allocation.
     private static int Gen2() => GC.CollectionCount(2);
 
-    private static string GcNote(int gen2Before)
+    // Gen0 and gen1 collections pause the UI thread too, and are charged
+    // to whichever handler allocated last. Both counters include the gen2
+    // runs, so the note names them only when no gen2 landed in the span.
+    private static int Ephemeral() => GC.CollectionCount(0);
+
+    private static string GcNote(int gen2Before, int ephemeralBefore)
     {
         int n = Gen2() - gen2Before;
-        return n > 0 ? " (" + n + " gen2 GC during)" : "";
+        if (n > 0)
+        {
+            return " (" + n + " gen2 GC during)";
+        }
+
+        n = Ephemeral() - ephemeralBefore;
+        return n > 0 ? " (" + n + " gen0/1 GC during)" : "";
     }
 
     // ---------------------------------------------------------------- key -> caret
@@ -105,12 +116,14 @@ internal static class Perf
         private readonly string _name;
         private readonly long _start;
         private readonly int _gen2;
+        private readonly int _ephemeral;
 
         public Scope(string name)
         {
             _name = name;
             _start = Now;
             _gen2 = Gen2();
+            _ephemeral = Ephemeral();
         }
 
         public void Dispose()
@@ -118,7 +131,7 @@ internal static class Perf
             double ms = Ms(_start, Now);
             if (ms >= SlowUiMs)
             {
-                Log.Write("slow ui: " + _name + " took " + F1(ms) + " ms" + GcNote(_gen2));
+                Log.Write("slow ui: " + _name + " took " + F1(ms) + " ms" + GcNote(_gen2, _ephemeral));
             }
         }
     }
@@ -132,6 +145,7 @@ internal static class Perf
     private static int s_probeOutstanding;
     private static long s_probeSentTicks;
     private static int s_probeGen2;
+    private static int s_probeEphemeral;
     private static Timer? s_watchdog;   // held so the timer is not collected
 
     /// <summary>
@@ -151,7 +165,7 @@ internal static class Perf
         Action probe = () =>
         {
             double ms = Ms(Volatile.Read(ref s_probeSentTicks), Now);
-            string gc = GcNote(Volatile.Read(ref s_probeGen2));
+            string gc = GcNote(Volatile.Read(ref s_probeGen2), Volatile.Read(ref s_probeEphemeral));
             Volatile.Write(ref s_probeOutstanding, 0);
             if (ms >= StallMs)
             {
@@ -169,6 +183,7 @@ internal static class Perf
             }
 
             Volatile.Write(ref s_probeGen2, Gen2());
+            Volatile.Write(ref s_probeEphemeral, Ephemeral());
             Volatile.Write(ref s_probeSentTicks, Now);
             try
             {
@@ -182,5 +197,87 @@ internal static class Perf
                 Volatile.Write(ref s_probeOutstanding, 0);
             }
         }, null, ProbeIntervalMs, ProbeIntervalMs);
+        StartStallSampler(dispatcher);
+    }
+
+    // ---------------------------------------------------------------- stall sampler
+
+    private static int s_beatPending;
+
+    /// <summary>
+    /// Debug builds with VSNEO_TRACE_STALLS=1: says what the UI thread was
+    /// running during a stall, which the watchdog cannot. A thread of its own
+    /// posts a beat at Send priority every 50 ms; one still unanswered after
+    /// that has the UI thread's managed stack taken (suspended for the walk
+    /// only, named after it resumed) and logged with the stall's length.
+    /// Diagnostic only: suspending a thread can deadlock on a lock it holds,
+    /// so this never runs unless asked for.
+    /// </summary>
+    [System.Diagnostics.Conditional("DEBUG")]
+    private static void StartStallSampler(Dispatcher dispatcher)
+    {
+        if (Environment.GetEnvironmentVariable("VSNEO_TRACE_STALLS") != "1")
+        {
+            return;
+        }
+
+        var ui = dispatcher.Thread;
+        Action beat = () => Volatile.Write(ref s_beatPending, 0);
+        var sampler = new Thread(() =>
+        {
+            while (!dispatcher.HasShutdownStarted)
+            {
+                long sent = Now;
+                int gen2 = Gen2(), ephemeral = Ephemeral();
+                Volatile.Write(ref s_beatPending, 1);
+                try
+                {
+#pragma warning disable VSTHRD001 // the priority is the point: Send jumps the queue
+                    _ = dispatcher.BeginInvoke(DispatcherPriority.Send, beat);
+#pragma warning restore VSTHRD001
+                }
+                catch
+                {
+                    return;
+                }
+
+                Thread.Sleep(50);
+                if (Volatile.Read(ref s_beatPending) == 0)
+                {
+                    continue;
+                }
+
+                System.Diagnostics.StackTrace? stack = null;
+                try
+                {
+#pragma warning disable CS0618 // Suspend/Resume and StackTrace(Thread): the only in-process way to read another thread's stack
+                    ui.Suspend();
+                    try
+                    {
+                        stack = new System.Diagnostics.StackTrace(ui, false);
+                    }
+                    finally
+                    {
+                        ui.Resume();
+                    }
+#pragma warning restore CS0618
+                }
+                catch
+                {
+                    // Not suspendable right now: the length is still logged.
+                }
+
+                while (Volatile.Read(ref s_beatPending) == 1 && !dispatcher.HasShutdownStarted)
+                {
+                    Thread.Sleep(5);
+                }
+
+                var frames = (stack?.ToString() ?? "   (no stack)").Split(new[] { '\n' }, 31);
+                Log.Write("ui stall sample: " + F1(Ms(sent, Now)) + " ms" + GcNote(gen2, ephemeral) + "\n"
+                    + string.Join("\n", frames, 0, Math.Min(30, frames.Length)).TrimEnd());
+            }
+        })
+        { IsBackground = true, Name = "VSNeo stall sampler" };
+        sampler.Start();
     }
 }

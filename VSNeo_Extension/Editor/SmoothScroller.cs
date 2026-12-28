@@ -66,6 +66,23 @@ internal sealed class SmoothScroller
         view.Properties.TryGetProperty(typeof(SmoothScroller), out SmoothScroller s) && s._wheel;
 
     /// <summary>
+    /// True while a scroll glide (not the wheel's) is headed for
+    /// <paramref name="editLine"/> as its top line. UI thread.
+    /// </summary>
+    public bool IsHeadedFor(int editLine) => _animating && !_wheel && VisualLineOf(editLine) == _target;
+
+    /// <summary>The buffer line a running glide will put on the top row; -1 with none, or the wheel's.</summary>
+    public int TargetTopLine()
+    {
+        if (!_animating || _wheel)
+        {
+            return -1;
+        }
+
+        return EditPointOfVisualLine(_target)?.GetContainingLine().LineNumber ?? -1;
+    }
+
+    /// <summary>
     /// Animates the view so <paramref name="editLine"/> ends up as the top
     /// line. False when animation is off or pointless; the caller then
     /// scrolls instantly as before.
@@ -554,6 +571,11 @@ internal sealed class SmoothScroller
             return;
         }
 
+        if (_ensureVisual < 0)
+        {
+            AimPastCaret();
+        }
+
         // Critically damped spring, solved exactly for the step.
         double omega = 4.0 / _length;
         double x = _position - _target;
@@ -616,6 +638,159 @@ internal sealed class SmoothScroller
                 _view.Caret.EnsureVisible();
             }
         }
+        else if (VSNeo_ExtensionPackage.Session?.State?.Mode != Nvim.VimMode.Visual
+            && NvimCursorPoint() is SnapshotPoint cursor && !LineFullyVisible(cursor))
+        {
+            // nvim's own scroll (G, <C-d>) lands on nvim's topline, and
+            // nvim's window always holds its cursor - but the view can hold
+            // fewer rows than that window (CodeLens), and EnsureVisible stood
+            // aside for the glide: G left the last lines, the caret with
+            // them, under the bottom edge. nvim's cursor, not the caret: the
+            // caret update of the same push lands after this (a far jump
+            // with no animation finishes inside ApplyScroll), and with
+            // vsneo_wheel_moves_cursor the caret is left off screen on
+            // purpose - either way the view went back to where it was.
+            // The caret brings its column into view too; a bare line is
+            // revealed at nvim's column, never dragged back to column 0.
+            if (_view.Caret.Position.BufferPosition.GetContainingLine().LineNumber
+                == cursor.GetContainingLine().LineNumber)
+            {
+                _view.Caret.EnsureVisible();
+            }
+            else
+            {
+                _view.ViewScroller.EnsureSpanVisible(new SnapshotSpan(cursor, 0));
+            }
+        }
+    }
+
+    /// <summary>
+    /// nvim's own scroll (G, <C-d>) glides to nvim's topline, and nvim's
+    /// window holds its cursor - but the view can hold fewer rows than that
+    /// window (CodeLens), which left the cursor under the bottom edge and a
+    /// correction at the landing: a bump. Once the target line is laid out,
+    /// the rows that will fit below it are known in pixels, and the target
+    /// moves down by what is missing while the glide is still under way.
+    /// Lines yet to come on screen are taken at the plain line height; one
+    /// with a CodeLens row is caught on a later frame, or at the landing.
+    /// </summary>
+    private void AimPastCaret()
+    {
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        if (state == null || state.Mode == Nvim.VimMode.Visual)
+        {
+            return;
+        }
+
+        try
+        {
+            var lines = _view.TextViewLines;
+            var targetPoint = EditPointOfVisualLine(_target);
+            if (lines == null || lines.Count == 0 || targetPoint == null
+                || NvimCursorPoint() is not SnapshotPoint caret
+                || lines.FormattedSpan.Snapshot != caret.Snapshot)
+            {
+                return;
+            }
+
+            var targetLine = lines.GetTextViewLineContainingBufferPosition(targetPoint.Value);
+            if (targetLine == null)
+            {
+                return;   // not on screen yet
+            }
+
+            // The view's bottom edge once the target line is its top.
+            double bottom = targetLine.Top + _view.ViewportHeight;
+            int lastFull = -1;
+            double laidOutTo = targetLine.Top;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (lines[i].Top < targetLine.Top)
+                {
+                    continue;
+                }
+
+                if (lines[i].Bottom <= bottom + 0.5)
+                {
+                    lastFull = VisualLineOfPoint(lines[i].Start);
+                }
+
+                laidOutTo = Math.Max(laidOutTo, lines[i].Bottom);
+            }
+
+            if (lastFull < 0)
+            {
+                return;
+            }
+
+            double rowHeight = Math.Max(1, _view.LineHeight);
+            if (laidOutTo < bottom)
+            {
+                lastFull += (int)Math.Floor((bottom - laidOutTo + 0.5) / rowHeight);
+            }
+
+            int maxVisual = Math.Max(0, _view.VisualSnapshot.LineCount - 1);
+            int caretVisual = VisualLineOfPoint(caret);
+            if (caretVisual < _target)
+            {
+                return;   // above the target: not this side's to fix
+            }
+
+            // 'scrolloff' as nvim applies it: never more than half the rows
+            // that fit (scrolloff=999 keeps the cursor centred, it does not
+            // ask for 999 rows below it).
+            int pad = Math.Max(0, Math.Min(state.Scrolloff, (lastFull - _target) / 2));
+            int wanted = Math.Min(maxVisual, caretVisual + pad);
+            if (wanted > lastFull)
+            {
+                _target = Math.Min(maxVisual, _target + (wanted - lastFull));
+            }
+        }
+        catch (InvalidOperationException) { }
+        catch (ArgumentException) { }
+    }
+
+    /// <summary>
+    /// nvim's cursor line in this view's snapshot, as the hub last heard it:
+    /// ahead of the caret, which the same push moves only after its scroll.
+    /// </summary>
+    private SnapshotPoint? NvimCursorPoint()
+    {
+        // Only for the view nvim's window is showing: a glide still running
+        // in a split that was just left (<C-w>l, Ctrl+Tab) would aim at the
+        // other document's line number.
+        var state = VSNeo_ExtensionPackage.Session?.State;
+        var snapshot = _view.TextSnapshot;
+        if (state == null || snapshot == null || !_view.HasAggregateFocus
+            || TextViewCreationListener.SwitchingNvimBuffer
+            || state.CursorLine < 0 || state.CursorLine >= snapshot.LineCount)
+        {
+            return null;
+        }
+
+        var line = snapshot.GetLineFromLineNumber(state.CursorLine);
+        int column = Infrastructure.ColumnMapper.ByteToChar(line, Math.Max(0, state.CursorColumnByte));
+        return line.Start + Math.Max(0, Math.Min(column, line.Length));
+    }
+
+    // False only when the layout says so: unreadable mid-layout counts as
+    // visible, so nothing scrolls on a guess.
+    private bool LineFullyVisible(SnapshotPoint point)
+    {
+        try
+        {
+            var lines = _view.TextViewLines;
+            if (_view.InLayout || lines == null || lines.Count == 0 || lines.FormattedSpan.Snapshot != point.Snapshot)
+            {
+                return true;
+            }
+
+            var line = lines.GetTextViewLineContainingBufferPosition(point);
+            return line != null
+                && line.VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.FullyVisible;
+        }
+        catch (InvalidOperationException) { return true; }
+        catch (ArgumentException) { return true; }
     }
 
     private void Show(double position)

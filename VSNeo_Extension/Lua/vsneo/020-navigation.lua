@@ -340,7 +340,13 @@ _G.vsneo = {
   -- state; 'deferred' when the mode forbids moving the window (below), so it
   -- re-sends once the mode ends; 'away' when the caret is off screen and the
   -- window stays with it (the default, below); true otherwise.
-  note_viewport = function(topline, height, caretline, caretcol, caret_visible, known_line, known_col, known_top)
+  -- first_full/last_full (1-based, optional, 0 when unknown): the first and
+  -- last lines wholly on screen. Visual Studio's rows are not nvim's - the
+  -- first line is cut off after an edge step, CodeLens rows take room - and
+  -- while it owns the viewport the 'scrolloff' clamp below measures against
+  -- these, not against topline + height.
+  note_viewport = function(topline, height, caretline, caretcol, caret_visible, known_line, known_col, known_top,
+                           first_full, last_full)
     if known_line ~= nil and known_line > 0 then
       local now = vim.api.nvim_win_get_cursor(0)
       if now[1] ~= known_line or now[2] ~= known_col then
@@ -368,7 +374,9 @@ _G.vsneo = {
     -- instead, below: the cursor is clamped into the window, so H/M/L and
     -- the next motion work on what is on screen. 'away' is not 'deferred':
     -- the extension re-sends on its own once the caret is visible again.
-    if not caret_visible then
+    -- With 'nofollowcursor' (viewport.native) nvim's cursor can stay on the
+    -- caret wherever the window is: both are placed exactly, below.
+    if not caret_visible and not viewport.native_owned() then
       local v = vim.g.vsneo_wheel_moves_cursor
       if not (v == true or v == 1) then return 'away' end
     end
@@ -383,10 +391,27 @@ _G.vsneo = {
     -- heard (known_top) or last put it (vs_top). Dropped once: the line then
     -- counts as known, so a scroll no push reports cannot refuse forever.
     local w0 = vim.fn.line('w0')
+    -- Not when Visual Studio owns the viewport: nvim's own window moves
+    -- (j past its edge) are never reported then, so known_top is stale by
+    -- design and Visual Studio's topline is the one that counts.
+    -- It still guards a scroll command there: with 'nofollowcursor' only one
+    -- moves nvim's window, and without it while viewport.cmd is set. vs_top
+    -- is left alone then - the command's push has yet to report this line,
+    -- and reports only a line that differs from vs_top.
     if known_top ~= nil and known_top > 0 and w0 ~= known_top and w0 ~= vs_top then
-      vs_top = w0
-      return false
+      if not viewport.vs_owns() then
+        vs_top = w0
+        return false
+      elseif (viewport.native or viewport.cmd) and viewport.refused ~= w0 then
+        -- Once per line, as above: a scroll command that moved nothing (zz
+        -- on a centred cursor) sends no push to report this line, and
+        -- refused every time, the extension re-sent every 40 ms until the
+        -- next key while nvim's window stayed behind.
+        viewport.refused = w0
+        return false
+      end
     end
+    viewport.refused = nil
 
     local last = vim.fn.line('$')
     if topline > last then topline = last end
@@ -403,7 +428,7 @@ _G.vsneo = {
     if k == 'n' then so = math.min(vim.wo.scrolloff, math.floor((height - 1) / 2)) end
 
     local row = caretline
-    if not caret_visible or so > 0 then
+    if (not caret_visible or so > 0) and not viewport.native_owned() then
       -- The window's extent in rows: a closed fold is one row, so
       -- 'topline + height - 1' put the bottom edge short of the truth whenever
       -- a fold was on screen, and the clamp dropped nvim's cursor on a line in
@@ -416,6 +441,31 @@ _G.vsneo = {
       local bot_end = vim.fn.foldclosedend(botline)
       if bot_end == -1 then bot_end = botline end
       local hi = bot_end < last and rows_from(botline, -so) or last
+      -- Visual Studio owns the viewport and the caret is on screen: the
+      -- rows that count are the ones it really shows. By nvim's count a
+      -- caret Visual Studio had just placed on its last padded row sat
+      -- inside 'scrolloff'; moved up for it, the held j behind it only
+      -- brought it back - a key with no step.
+      if viewport.vs_owns() and caret_visible and (last_full or 0) > 0 and (first_full or 0) > 0 then
+        if first_full > last then first_full = last end
+        if last_full > last then last_full = last end
+        -- 'scrolloff' is capped at half the rows really shown, as Visual
+        -- Studio capped it when it placed the caret; capped at half of
+        -- nvim's taller window, scrolloff=999 pulled the cursor back a line
+        -- or two after every j.
+        local shown, l = 0, first_full
+        while l < last_full and shown < height do
+          local below = rows_from(l, 1)
+          if below <= l then break end
+          l = below
+          shown = shown + 1
+        end
+        so = math.min(so, math.floor(shown / 2))
+        lo = first_full > 1 and rows_from(first_full, so) or 1
+        local full_end = vim.fn.foldclosedend(last_full)
+        if full_end == -1 then full_end = last_full end
+        hi = full_end < last and rows_from(last_full, -so) or last
+      end
       if lo > hi then lo = hi end
       if row < lo then row = lo end
       if row > hi then row = hi end

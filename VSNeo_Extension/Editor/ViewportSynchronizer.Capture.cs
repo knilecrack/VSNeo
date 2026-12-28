@@ -59,6 +59,7 @@ internal sealed partial class ViewportSynchronizer
         using var perf = Perf.Time("ViewportSynchronizer.OnLayoutChanged");
         // LayoutChanged is raised on the UI thread; Capture reads view state.
         ThreadHelper.ThrowIfNotOnUIThread();
+        TraceLayout();
 
         // A smooth scroll lays out every frame. Its intermediate toplines
         // are not places the view is going to stay, and sending them would
@@ -71,6 +72,49 @@ internal sealed partial class ViewportSynchronizer
         }
 
         Capture();
+    }
+
+    // VSNEO_TRACE_KEYS: every change of the view's first line, with how
+    // much of it is cut off and where the caret is. The scroll: lines say
+    // what was asked of the view; this says what it did, including a move
+    // backwards in the middle of a held j.
+    private int _tracedTop = -1;
+    private int _tracedCut;
+    private int _tracedGen0 = GC.CollectionCount(0);
+    private int _tracedGen2 = GC.CollectionCount(2);
+
+    [System.Diagnostics.Conditional("DEBUG")]
+    private void TraceLayout()
+    {
+        var view = _view;
+        var lines = view?.TextViewLines;
+        if (view == null || view.IsClosed || lines == null || lines.Count == 0)
+        {
+            return;
+        }
+
+        var first = lines.FirstVisibleLine;
+        int top = first.Start.GetContainingLine().LineNumber;
+        int cut = (int)Math.Round(view.ViewportTop - first.Top);
+        if (top == _tracedTop && cut == _tracedCut)
+        {
+            return;
+        }
+
+        int caret = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber;
+
+        // Collections since the last traced layout: a pause that stops every
+        // thread shows as a gap in the log with one of these after it.
+        int gen0 = GC.CollectionCount(0), gen2 = GC.CollectionCount(2);
+        Infrastructure.Log.Key("layout: top " + _tracedTop + " -> " + top + ", " + cut + " px cut, caret line "
+            + caret + ", bottom " + lines.LastVisibleLine.Start.GetContainingLine().LineNumber
+            + (top < _tracedTop ? " BACK" : "")
+            + (gen0 != _tracedGen0 ? ", " + (gen0 - _tracedGen0) + " gc" : "")
+            + (gen2 != _tracedGen2 ? ", " + (gen2 - _tracedGen2) + " gen2" : ""));
+        _tracedGen0 = gen0;
+        _tracedGen2 = gen2;
+        _tracedTop = top;
+        _tracedCut = cut;
     }
 
     private void Capture()
@@ -92,6 +136,8 @@ internal sealed partial class ViewportSynchronizer
         _pendingHeight = HeightInRows(view);
         _pendingWidth = EstimateWidth(view);
         _pendingTop = lines.FirstVisibleLine.Start.GetContainingLine().LineNumber;
+        _pendingFirstFull = FirstFullyVisibleLine(lines);
+        _pendingLastFull = LastFullyVisibleLine(lines);
         var caretPos = view.Caret.Position.BufferPosition;
         var caretLine = caretPos.GetContainingLine();
         _pendingCaretLine = caretLine.LineNumber;
@@ -149,6 +195,8 @@ internal sealed partial class ViewportSynchronizer
         _pendingHeight = height;
         _pendingWidth = EstimateWidth(view);
         _pendingTop = topLine;
+        _pendingFirstFull = -1;
+        _pendingLastFull = -1;
         _pendingCaretLine = caret;
         _pendingCaretCol = ColumnMapper.CharToByte(caretLine, caretPos.Position - caretLine.Start.Position);
         _pendingCaretVisible = visible;
@@ -363,7 +411,8 @@ internal sealed partial class ViewportSynchronizer
                 "nvim_exec_lua",
                 "return vsneo.note_viewport(...)",
                 new object[] { top + 1, height, caret + 1, caretCol, caretInWindow,
-                               knownLine + 1, knownCol, hub.TopLine + 1 });
+                               knownLine + 1, knownCol, hub.TopLine + 1,
+                               Volatile.Read(ref _pendingFirstFull) + 1, Volatile.Read(ref _pendingLastFull) + 1 });
             Log.Key("viewport: sent top " + top + " caret " + caret + (caretInWindow ? " (visible)" : " (off screen)")
                 + ", nvim cursor " + knownLine + " top " + hub.TopLine);
             _ = request.ContinueWith(t =>

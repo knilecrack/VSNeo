@@ -176,16 +176,14 @@ internal sealed partial class RelativeLineNumberMargin
                         : Math.Abs(lineNumber - caretLine);
 
                 bool isCaretLine = lineNumber == caretLine;
-                var formatted = isCaretLine
-                    ? CaretGlyphFor(number, fontSize)
-                    : GlyphFor(number, fontSize);
+                var glyph = GlyphFor(number, fontSize, isCaretLine);
 
                 // Centered on the text, not the line: a line carrying a CodeLens
                 // header is taller than its text, and Top/Height span the lot, so
                 // centering on them floats the number up into the lens row.
                 double y = (line.TextTop - viewportTop) * zoom
-                           + (line.TextHeight * zoom - formatted.Height) / 2;
-                if (y + formatted.Height < 0 || y > ActualHeight)
+                           + (line.TextHeight * zoom - glyph.Height) / 2;
+                if (y + glyph.Height < 0 || y > ActualHeight)
                 {
                     continue;
                 }
@@ -196,8 +194,21 @@ internal sealed partial class RelativeLineNumberMargin
                 // right-aligned.
                 double x = isCaretLine && caretAbsolute
                     ? 4
-                    : Math.Max(0, ActualWidth - formatted.Width - 4);
-                dc.DrawText(formatted, new Point(x, y));
+                    : Math.Max(0, ActualWidth - glyph.Width - 4);
+                var brush = isCaretLine ? CaretBrush() : _foreground;
+                if (glyph.Run != null)
+                {
+                    var shift = new TranslateTransform(x, y);
+                    shift.Freeze();
+                    dc.PushTransform(shift);
+                    dc.DrawGlyphRun(brush, glyph.Run);
+                    dc.Pop();
+                }
+                else if (glyph.Text != null)
+                {
+                    glyph.Text.SetForegroundBrush(brush);
+                    dc.DrawText(glyph.Text, new Point(x, y));
+                }
                 drawn++;
             }
         }

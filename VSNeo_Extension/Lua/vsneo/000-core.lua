@@ -180,6 +180,46 @@ local scroll_silent = false
 -- set_topline, visual_select) or the user types a key, whose scroll is real.
 local quiet_top = false
 
+-- vim.g.vsneo_viewport_owner = 'vs' (experimental, issue 159): Visual Studio
+-- alone moves the view. nvim's window follows it one way (note_viewport) and
+-- its topline is reported only after a command whose whole point is to
+-- scroll - <C-d>/<C-u>/<C-f>/<C-b>/<C-e>/<C-y>, zz/zt/zb and friends, the
+-- page keys - flagged per key by viewport.cmd below. A motion that leaves the
+-- window (j at the edge, G, n) reports no topline: Visual Studio reveals the
+-- caret itself, with the 'scrolloff' padding, and centres a far jump.
+-- owner: the flag as last sent to the extension (send_scrolloff: startup,
+-- :source, BufWinEnter). Latched, never read live: both halves must change
+-- mode together, or one reports toplines the other applies unguarded.
+-- cmd: true from a scroll command's last key until the next key; pushes in
+-- between report a topline Visual Studio has not set or heard (vs_top) even
+-- when it owns the viewport. Only a changed one: cmd outlives its command,
+-- and the push after Visual Studio's own note_viewport echoed that topline
+-- back, which cut a wheel glide short.
+-- native: this nvim has the window option 'followcursor' (proposed upstream,
+-- see docs/experiments.md). With it, 'nofollowcursor' while Visual Studio
+-- owns the viewport means nvim's window never scrolls by itself: only scroll
+-- commands move it, so every topline change is reported and viewport.cmd's
+-- key list is not needed; note_viewport places the window and the cursor
+-- exactly, the cursor off screen included.
+local viewport = { cmd = false, owner = false }
+viewport.native = pcall(vim.api.nvim_get_option_info2, 'followcursor', {})
+function viewport.vs_owns()
+  return viewport.owner
+end
+-- Keeps the current window's 'followcursor' in step with the owner flag.
+-- Called on every state push: reading a window option is cheap, and the
+-- flag can change at any :source.
+function viewport.sync_option()
+  if not viewport.native then return end
+  local want = not viewport.vs_owns()
+  if vim.wo.followcursor ~= want then vim.wo.followcursor = want end
+end
+-- Whether this push reports nvim's topline (see push): with 'nofollowcursor'
+-- any change Visual Studio did not make itself (vs_top) is a scroll command.
+function viewport.native_owned()
+  return viewport.native and viewport.vs_owns()
+end
+
 -- The first visible line (1-based) Visual Studio last put nvim's window at
 -- (set_cursor, set_topline, note_viewport). note_viewport's topline guard
 -- accepts it beside the one Visual Studio last heard reported: the report of

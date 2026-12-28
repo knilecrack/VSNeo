@@ -270,6 +270,7 @@ vim.api.nvim_create_autocmd('SourcePost', {
 -- follow-scrolls and reproduce the padding with Visual Studio's laid-out lines.
 -- The second value is vim.g.vsneo_edge_jump: with scrolloff 0, j/k off the
 -- window edge jumps half a screen instead of scrolling one line (opt-in).
+-- The third is vim.g.vsneo_viewport_owner == 'vs' (see viewport.vs_owns).
 ------------------------------------------------------------------
 
 local last_scrolloff
@@ -278,10 +279,14 @@ local function send_scrolloff()
   -- 0 is truthy in Lua: `let g:vsneo_edge_jump = 0` must stay off.
   local v = vim.g.vsneo_edge_jump
   local edge_jump = (v == true or v == 1) and 1 or 0
-  local key = value .. ':' .. edge_jump
+  -- The one place the owner flag is read: latched here, so the companion
+  -- changes mode in the same message that tells the extension.
+  viewport.owner = vim.g.vsneo_viewport_owner == 'vs'
+  local owner = viewport.owner and 1 or 0
+  local key = value .. ':' .. edge_jump .. ':' .. owner
   if key == last_scrolloff then return end
   last_scrolloff = key
-  vim.rpcnotify(chan, 'vsneo_scrolloff', value, edge_jump)
+  vim.rpcnotify(chan, 'vsneo_scrolloff', value, edge_jump, owner)
 end
 
 send_scrolloff()

@@ -624,6 +624,17 @@ documents: unnamed, scratch, netrw's directory views, deleted files.
   `SendAmplifiedTopline` now tells nvim at once via `vsneo.set_topline`, which
   moves only the topline - never the cursor, which leads the lagging caret
   mid-repeat - and refuses one that would put the cursor off screen.
+  Opt-in experiment (`vim.g.vsneo_viewport_owner = 'vs'`, see
+  `docs/experiments.md`): Visual Studio alone moves the view. nvim reports a
+  topline only right after a scroll command (`viewport.cmd`, set per key from
+  `vim.on_key`), `ApplyScroll` takes it unguarded (`ScrollToNvimTop`), and
+  every other caret move is revealed by `ViewportSynchronizer.RevealCaret`
+  (scrolloff edge step, or centred past half a screen). On an nvim with the
+  proposed `'followcursor'` option (`viewport.native`) the companion sets
+  `'nofollowcursor'` instead: nvim's window never follows its cursor, every
+  topline Visual Studio did not set (`vs_top`) is reported, and
+  `note_viewport` places window and cursor exactly. The guards described
+  here are for the default two-owner mode only.
   Vertical `scrolloff` is user configuration, not a forced zero. The companion
   pushes its effective window-local value; follow-scroll recognition uses that
   offset and VS's laid-out lines check the padding. Half-screen edge
@@ -992,6 +1003,8 @@ cheap enough to stay on (the `cursor hop` line is `CursorSynchronizer`'s):
 - Either line ends in `(N gen2 GC during)` when a full garbage collection
   landed inside the measured span: that pause stops every thread and was
   the heap's, not the handler's. Chase allocations, not the named method.
+  With no gen2 in the span it says `(N gen0/1 GC during)` instead: shorter
+  pauses, charged to whichever handler allocated last.
 
 Per-view components subscribe to hub events that fire on every key (mode,
 showcmd). A view without focus must not post UI-thread work for them: each

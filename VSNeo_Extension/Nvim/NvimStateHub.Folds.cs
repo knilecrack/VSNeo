@@ -83,6 +83,15 @@ internal sealed partial class NvimStateHub
     public bool EdgeJump { get; private set; }
 
     /// <summary>
+    /// vim.g.vsneo_viewport_owner == 'vs' (experimental): Visual Studio alone
+    /// moves the view. nvim reports a topline only after a scroll command
+    /// (&lt;C-d&gt;, zz, ...); every other caret move is revealed here
+    /// (ViewportSynchronizer.RevealCaret), and none of the echo or follow
+    /// bookkeeping of nvim's unsolicited scroll reports applies.
+    /// </summary>
+    public bool ViewportOwnedByVs { get; private set; }
+
+    /// <summary>
     /// vsneo_linenumbers is [number, relativenumber], 0/1 each, pushed after
     /// the rc and on every OptionSet for either option.
     /// </summary>

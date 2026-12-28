@@ -52,6 +52,7 @@
     <Compile Include="..\..\..\VSNeo.Seeky\SeekySymbolCollapse.cs" Link="Linked\SeekySymbolCollapse.cs" />
     <Compile Include="..\..\..\VSNeo.Seeky\SeekyAppearanceSettings.cs" Link="Linked\SeekyAppearanceSettings.cs" />
     <Compile Include="..\..\..\VSNeo.Seeky\SeekyQuickfixAction.cs" Link="Linked\SeekyQuickfixAction.cs" />
+    <Compile Include="..\..\..\VSNeo.Seeky\SeekyBookmarkExport.cs" Link="Linked\SeekyBookmarkExport.cs" />
     <Compile Include="..\..\..\external\Seeky\vs2026\SeekyVS\SeekyRange.cs" Link="Linked\SeekyRange.cs" />
     <Compile Include="..\..\..\VSNeo.Seeky\SeekyLog.cs" Link="Linked\SeekyLog.cs" />
     <Compile Include="..\..\..\VSNeo.Seeky\SeekyHost.cs" Link="Linked\SeekyHost.cs" />

@@ -83,12 +83,20 @@ internal sealed class EditorSnapshot
     }
 
     /// <summary>The snapshot's text for the preview pane, capped like a file read from disk.</summary>
-    internal string PreviewText()
+    /// <remarks>From the top, unless <paramref name="line"/> (1-based) is past the cap: then a
+    /// window around it, <paramref name="firstLine"/> being the line it starts at.</remarks>
+    internal string PreviewText(int? line, out int firstLine)
     {
-        int lines = Math.Min(snapshot.LineCount, MaxPreviewLines);
-        int end = snapshot.GetLineFromLineNumber(lines - 1).EndIncludingLineBreak.Position;
+        int first = line is int wanted && wanted > MaxPreviewLines
+            ? Math.Min(wanted, snapshot.LineCount) - 1 - (MaxPreviewLines / 2)
+            : 0;
+        first = Math.Max(0, first);
+        int last = Math.Min(snapshot.LineCount, first + MaxPreviewLines) - 1;
+        firstLine = first + 1;
+        int start = snapshot.GetLineFromLineNumber(first).Start.Position;
+        int end = snapshot.GetLineFromLineNumber(last).EndIncludingLineBreak.Position;
         // Line breaks as the file has them, as HandlePreviewAsync sends a file read from disk.
-        return snapshot.GetText(0, end);
+        return snapshot.GetText(start, end - start);
     }
 
     private IReadOnlyList<string> ReadLines()

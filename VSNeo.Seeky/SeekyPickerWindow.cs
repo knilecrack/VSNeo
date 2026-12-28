@@ -210,7 +210,12 @@ internal sealed class SeekyPickerWindow : Window
         {
             if (IsVisible && !IsActive)
             {
-                CloseRequested?.Invoke(false);
+                // A click into another Visual Studio window put focus where it was meant to
+                // go. Alt+Tab to another program did not: coming back, Visual Studio restores
+                // no focus of its own, and the editor took no keys until it was clicked.
+                _ = GetWindowThreadProcessId(GetForegroundWindow(), out uint foregroundPid);
+                bool anotherProgram = foregroundPid != (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+                CloseRequested?.Invoke(anotherProgram);
             }
         });
     }
@@ -395,6 +400,12 @@ internal sealed class SeekyPickerWindow : Window
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);

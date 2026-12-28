@@ -144,6 +144,14 @@ internal static partial class SeekyPickerController
                 break;
             }
 
+            // One line can be the whole file (a minified bundle): the cap holds for it too.
+            int room = PreviewMaxBytes - window.Length;
+            if (text.Length > room)
+            {
+                _ = window.Append(text, 0, Math.Max(0, room)).Append('\n');
+                break;
+            }
+
             _ = window.Append(text).Append('\n');
         }
 

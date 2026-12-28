@@ -67,6 +67,13 @@ internal static partial class SeekyPickerController
                     bool isDirectory = GetBool(doc.RootElement, "directory");
                     SeekyLog.Info($"WebMessageReceived: open '{path}' line {line} col {col} dir={isDirectory}");
 
+                    // An Enter the page held back for a running search, whose results came
+                    // after Escape or a click away closed the picker: the user cancelled.
+                    if (window is null || !window.IsVisible)
+                    {
+                        break;
+                    }
+
                     // Close the popup immediately (telescope behavior). The document-open
                     // itself is VS UI-thread work, so unlike the out-of-proc original —
                     // whose open RPC deadlocked its pump thread — it runs right here.
@@ -97,6 +104,11 @@ internal static partial class SeekyPickerController
                 {
                     string? pickMode = GetString(doc.RootElement, "mode");
                     string? name = GetString(doc.RootElement, "name");
+                    if (window is null || !window.IsVisible)
+                    {
+                        break;   // as for "open": a held-back Enter after the picker closed
+                    }
+
                     HidePopup(restoreEditorFocus: true);
                     if (pickMode is not null && name is not null)
                     {

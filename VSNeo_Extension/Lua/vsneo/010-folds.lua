@@ -112,11 +112,50 @@ local function step_off_shared_line()
   pushed_line = target
 end
 
-local function region_state(s, known)
+-- Whether the region [s, e] is closed in nvim. Hidden inside a closed fold
+-- it keeps the state it was known to have - an ancestor starting above s,
+-- or a larger fold starting on the same line. A shorter closed fold on that
+-- line (e given) does not make this one closed.
+local function region_state(s, known, e)
   local fc = vim.fn.foldclosed(s)
   if fc == -1 then return false end
-  if fc == s then return true end
-  return known
+  if fc ~= s then return known end
+  if e == nil then return true end
+  local ce = vim.fn.foldclosedend(s)
+  if ce > e then return known end
+  return ce == e
+end
+
+-- Closes the region [s, e] and nothing around it; true when nvim had no
+-- such fold and it was created. A level at a time until the closed fold
+-- reaches e: 'foldclose!' closes every fold containing s, the enclosing
+-- class and namespace included, and one 'foldclose' closes the innermost
+-- fold at s, which can be a shorter one starting on the same line - a
+-- one-line fold never even shows closed ('foldminlines'), so j walked into
+-- lines Visual Studio had hidden.
+local function close_region(s, e)
+  local fc = vim.fn.foldclosed(s)
+  -- Hidden under an ancestor that is closed already: nothing to do.
+  if fc ~= -1 and fc ~= s then return false end
+  if e - s < vim.wo.foldminlines then
+    -- Never shows closed, whatever is done to it.
+    if fc == -1 then pcall(vim.cmd, s .. 'foldclose') end
+    return false
+  end
+  for _ = 1, vim.fn.foldlevel(s) do
+    fc = vim.fn.foldclosed(s)
+    if fc ~= -1 and (fc ~= s or vim.fn.foldclosedend(s) >= e) then break end
+    pcall(vim.cmd, s .. 'foldclose')
+  end
+  fc = vim.fn.foldclosed(s)
+  if fc == s and vim.fn.foldclosedend(s) >= e then return false end
+  -- nvim has no fold from s reaching e (Roslyn materialises a new method's
+  -- region after the resync; a user fold arrives through here alone). The
+  -- levels ran out into the enclosing fold, which starts above s: reopen
+  -- it. Then create the region; ':fold' makes it closed.
+  if fc ~= -1 and fc ~= s then vim.cmd(s .. 'foldopen') end
+  vim.cmd(s .. ',' .. e .. 'fold')
+  return true
 end
 
 -- Fold RPCs are sent around buffer switches; applying another document's
@@ -169,7 +208,7 @@ local function detect_fold_changes()
     -- A region hidden inside a closed ancestor keeps its agreed state: the
     -- user cannot have changed what they cannot see, and reporting it
     -- closed collapsed every block inside a collapsed namespace.
-    local is_closed = exists and region_state(s, closed)
+    local is_closed = exists and region_state(s, closed, e)
     if exists then
       actual[#actual + 1] = s
       actual[#actual + 1] = e
@@ -358,7 +397,7 @@ local function apply_folds(list, tick)
   end
   table.sort(closed, function(a, b) return (list[a + 1] - list[a]) < (list[b + 1] - list[b]) end)
   for _, i in ipairs(closed) do
-    if vim.fn.foldclosed(list[i]) == -1 then vim.cmd(list[i] .. 'foldclose') end
+    pcall(close_region, list[i], list[i + 1])
   end
   vim.fn.winrestview(view)
   -- nvim cannot close everything Visual Studio can (a one-line fold never
@@ -367,7 +406,7 @@ local function apply_folds(list, tick)
   -- detect the unreachable closed state as a change and ping VS forever. A
   -- region hidden inside a closed ancestor keeps the requested state.
   for i = 1, #list, 3 do
-    list[i + 2] = region_state(list[i], list[i + 2])
+    list[i + 2] = region_state(list[i], list[i + 2], list[i + 1])
   end
   agreed_folds = list
   agreed_tick = tick or vim.b.changedtick

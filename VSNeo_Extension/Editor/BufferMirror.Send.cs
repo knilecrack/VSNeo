@@ -36,6 +36,109 @@ internal sealed partial class BufferMirror
     /// </summary>
 #pragma warning disable VSTHRD100
 
+    // A VS-side undo replays a whole insert session as several primitive
+    // changes, each raising Changed synchronously. Sending one RPC per change
+    // paid several frame encodes, pipe writes and round trips from the UI
+    // thread. UndoRedo brackets the replay so the changes can go as one
+    // apply_spans call, in the exact order they happened.
+    private int _undoBatchDepth;              // UI thread only
+    private bool _undoBatchWholeBuffer;       // UI thread only
+    private readonly List<PendingChange> _undoBatch = new List<PendingChange>();
+
+    private readonly struct PendingChange(ITextSnapshot before, ITextChange change)
+    {
+        public readonly ITextSnapshot Before = before;
+        public readonly ITextChange Change = change;
+    }
+
+    /// <summary>UI thread: hold mirror writes until EndUndoBatch.</summary>
+    internal void BeginUndoBatch()
+    {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+        if (_undoBatchDepth++ == 0)
+        {
+            // The held writes count as in flight from here: an nvim edit
+            // arriving mid-undo carries pre-undo line numbers and must be
+            // parked, exactly as it was when each change sent its own write.
+            Interlocked.Increment(ref _inFlight);
+            _undoBatchWholeBuffer = false;
+            _undoBatch.Clear();
+        }
+    }
+
+    /// <summary>
+    /// UI thread: send the changes collected by an undo as one apply_spans
+    /// batch. Each event's changes are reversed within the event, while events
+    /// stay chronological, so nvim walks the same snapshots VS did.
+    /// </summary>
+    internal void EndUndoBatch()
+    {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+        if (_undoBatchDepth == 0 || --_undoBatchDepth > 0)
+        {
+            return;
+        }
+
+        try
+        {
+            using var perf = Perf.Time("BufferMirror.SendUndoBatch");
+            long buf = Handle;
+            if (_disposed || buf < 0)
+            {
+                _undoBatch.Clear();
+            }
+            else if (_undoBatchWholeBuffer)
+            {
+                _undoBatch.Clear();
+                ReplaceAll(buf, _buffer.CurrentSnapshot);
+                ScheduleVerify();
+            }
+            else
+            {
+                FlushUndoSpans(buf);
+            }
+        }
+        finally
+        {
+            // After the batch's own write raised the count (TrackWrite does
+            // so synchronously), so the count never touches zero in between.
+            if (Interlocked.Decrement(ref _inFlight) == 0)
+            {
+                ReleaseParked();
+            }
+        }
+    }
+
+    /// <summary>The spans collected so far, as one apply_spans call. UI thread.</summary>
+    private void FlushUndoSpans(long buf)
+    {
+        if (_undoBatch.Count == 0)
+        {
+            return;
+        }
+
+        // The frame is written synchronously inside TrackWrite below, so this
+        // copy can be detached before the undo goes on collecting.
+        PendingChange[] changes = _undoBatch.ToArray();
+        _undoBatch.Clear();
+        bool dirty = IsDirty;
+        TrackWrite(buf, () => _session.ExecLuaAsync(
+            "return vsneo.apply_spans(...)",
+            w =>
+            {
+                w.WriteArrayHeader(3);
+                w.WriteInt64(buf);
+                w.WriteArrayHeader(changes.Length);
+                foreach (PendingChange change in changes)
+                {
+                    WriteSpan(w, change.Before, change.Change);
+                }
+
+                w.WriteValue(dirty);
+            }));
+        ScheduleVerify();
+    }
+
     private async void TrackWrite(long buf, Func<Task<object?>> issue) =>
         await TrackWriteAsync(buf, issue).ConfigureAwait(false);
 #pragma warning restore VSTHRD100
@@ -312,6 +415,39 @@ internal sealed partial class BufferMirror
         long buf = Handle;
         if (buf < 0)
         {
+            return;
+        }
+
+        if (_undoBatchDepth > 0)
+        {
+            if (_undoBatchWholeBuffer)
+            {
+                return;
+            }
+
+            // One event past the cap is a whole-buffer write, as outside an
+            // undo; the undo's end sends the final text once.
+            if (e.Changes.Count > MaxSpansPerEdit)
+            {
+                _undoBatchWholeBuffer = true;
+                _undoBatch.Clear();
+                return;
+            }
+
+            // The cap is per call, not per undo: many small steps (an insert
+            // at a hundred carets, undone) go as several span batches. One
+            // whole-buffer write instead moved nvim's marks and dropped its
+            // folds until the resync.
+            if (_undoBatch.Count + e.Changes.Count > MaxSpansPerEdit)
+            {
+                FlushUndoSpans(buf);
+            }
+
+            for (int i = e.Changes.Count - 1; i >= 0; i--)
+            {
+                _undoBatch.Add(new PendingChange(e.Before, e.Changes[i]));
+            }
+
             return;
         }
 

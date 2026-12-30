@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
@@ -366,6 +367,7 @@ internal sealed partial class VsNeoKeyProcessor
     private void UndoRedo(bool undo)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        long started = Perf.Now;
         try
         {
             // u typed right after <Esc>: the insert session's end is posted
@@ -402,79 +404,100 @@ internal sealed partial class VsNeoKeyProcessor
             // inside the undo, the caret move below, or the broker's late
             // report of them.
             CursorSynchronizer.HoldTextDrivenUntilIdle(_view);
-            _view.TextBuffer.Changed += collect;
+
+            long historyEnd = started;
+            long flashEnd = started;
+            long caretEnd = started;
+            long batchEnd = started;
+
+            mirror?.BeginUndoBatch();
+            _cursorSync.BeginCaretHold();
             try
             {
-                bool Step()
+                _view.TextBuffer.Changed += collect;
+                try
                 {
-                    if (undo ? !history.CanUndo : !history.CanRedo)
+                    bool Step()
                     {
-                        return false;
+                        if (undo ? !history.CanUndo : !history.CanRedo)
+                        {
+                            return false;
+                        }
+
+                        if (undo)
+                        {
+                            history.Undo(1);
+                        }
+                        else
+                        {
+                            history.Redo(1);
+                        }
+
+                        return true;
                     }
 
-                    if (undo)
+                    if (target == null)
                     {
-                        history.Undo(1);
+                        Step();
                     }
                     else
                     {
-                        history.Redo(1);
+                        int before = State();
+                        for (int steps = 0; steps < MaxGroupedUndoSteps && before != target; steps++)
+                        {
+                            if (!Step())
+                            {
+                                break;
+                            }
+
+                            int after = State();
+                            // Undo must move the state back, redo forward; anything
+                            // else means the numbering is not what the walk assumes.
+                            bool moved = undo ? after < before : after > before;
+                            bool overshot = undo ? after < target : after > target;
+                            if (!moved || overshot)
+                            {
+                                Log.Write("grouped " + (undo ? "undo" : "redo")
+                                    + " stopped: state " + before + " -> " + after + ", target " + target);
+                                break;
+                            }
+
+                            before = after;
+                        }
                     }
-
-                    return true;
+                }
+                finally
+                {
+                    _view.TextBuffer.Changed -= collect;
                 }
 
-                if (target == null)
+                historyEnd = Perf.Now;
+                UndoFlashAdornment.For(_view)?.Flash(changed);
+                flashEnd = Perf.Now;
+
+                // Vim's rule: the cursor goes to the start of what the undo
+                // changed. Visual Studio's own caret restore is only as good as
+                // the history's caret records, and edits the mirror applied
+                // have none - the caret just tracked through them.
+                if (changed.Count > 0)
                 {
-                    Step();
-                }
-                else
-                {
-                    int before = State();
-                    for (int steps = 0; steps < MaxGroupedUndoSteps && before != target; steps++)
+                    var snapshot = _view.TextBuffer.CurrentSnapshot;
+                    int first = int.MaxValue;
+                    foreach (var span in changed)
                     {
-                        if (!Step())
-                        {
-                            break;
-                        }
-
-                        int after = State();
-                        // Undo must move the state back, redo forward; anything
-                        // else means the numbering is not what the walk assumes.
-                        bool moved = undo ? after < before : after > before;
-                        bool overshot = undo ? after < target : after > target;
-                        if (!moved || overshot)
-                        {
-                            Log.Write("grouped " + (undo ? "undo" : "redo")
-                                + " stopped: state " + before + " -> " + after + ", target " + target);
-                            break;
-                        }
-
-                        before = after;
+                        first = Math.Min(first, span.GetStartPoint(snapshot).Position);
                     }
+
+                    _view.Caret.MoveTo(new SnapshotPoint(snapshot, first));
                 }
+
+                caretEnd = Perf.Now;
             }
             finally
             {
-                _view.TextBuffer.Changed -= collect;
-            }
-
-            UndoFlashAdornment.For(_view)?.Flash(changed);
-
-            // Vim's rule: the cursor goes to the start of what the undo
-            // changed. Visual Studio's own caret restore is only as good as
-            // the history's caret records, and edits the mirror applied
-            // have none - the caret just tracked through them.
-            if (changed.Count > 0)
-            {
-                var snapshot = _view.TextBuffer.CurrentSnapshot;
-                int first = int.MaxValue;
-                foreach (var span in changed)
-                {
-                    first = Math.Min(first, span.GetStartPoint(snapshot).Position);
-                }
-
-                _view.Caret.MoveTo(new SnapshotPoint(snapshot, first));
+                _cursorSync.EndCaretHold();
+                mirror?.EndUndoBatch();
+                batchEnd = Perf.Now;
             }
 
             // The mirror's spans shift nvim's cursor (undoing dd re-inserts
@@ -483,6 +506,16 @@ internal sealed partial class VsNeoKeyProcessor
             // shifted report then dragged the caret down a line. Forced, the
             // push goes out behind the spans (sent inside Changed).
             _cursorSync.SyncCaretToNvim(force: true);
+
+            long finished = Perf.Now;
+            if (Perf.Ms(started, finished) >= Perf.SlowUiMs)
+            {
+                Log.Write("slow undo detail: history " + FormatMs(Perf.Ms(started, historyEnd))
+                    + " ms, flash " + FormatMs(Perf.Ms(historyEnd, flashEnd))
+                    + " ms, caret " + FormatMs(Perf.Ms(flashEnd, caretEnd))
+                    + " ms, mirror batch " + FormatMs(Perf.Ms(caretEnd, batchEnd))
+                    + " ms, final sync " + FormatMs(Perf.Ms(batchEnd, finished)) + " ms");
+            }
         }
         catch (Exception ex)
         {
@@ -491,6 +524,9 @@ internal sealed partial class VsNeoKeyProcessor
             Log.Write("undo/redo failed", ex);
         }
     }
+
+    private static string FormatMs(double ms) =>
+        ms.ToString("0.0", CultureInfo.InvariantCulture);
 
     // Visual Studio undoes typing in word-sized steps, so a long insert is
     // many steps; the state checks above are the real guard, this only

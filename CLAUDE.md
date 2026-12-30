@@ -1155,6 +1155,11 @@ same priority so they apply in wire order.
   draws them per laid-out line on `LayoutChanged` - the view scrolls to the
   undo after the call, so a one-shot draw would paint the old screen.
   `vim.g.vsneo_undo_flash = false` turns it off.
+  One `u` replays several primitive changes, each raising `Changed`; the
+  mirror holds them (`BufferMirror.BeginUndoBatch`/`EndUndoBatch`, counted as
+  in flight throughout) and sends one `apply_spans` call, 1000 spans at most
+  per call, while `CursorSynchronizer.BeginCaretHold` keeps the caret moves
+  in between from pushing a cursor at a half-undone buffer.
 - **The wider echo check in `ApplyRemoteLines` is shape-gated.** Beyond the
   tick and in-flight accounting, the mirror drops an nvim edit whose text
   already sits at `[first, first + replacement.Length)` - the shape a VS

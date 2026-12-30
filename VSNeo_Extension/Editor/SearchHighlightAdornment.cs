@@ -182,31 +182,20 @@ internal sealed partial class SearchHighlightAdornment
         var matches = session?.State.SearchMatches;
 
         int curLine = -1, curStart = -1;
-        if (matches != null)
+        if (matches != null && matches.Count > 0)
         {
             // Same "on the match" rule as Redraw, including the inclusive
-            // end while a / or ? cmdline is open.
+            // end while a / or ? cmdline is open. Binary search: this runs on
+            // the RPC read thread for every cursor move, and the list can hold
+            // thousands of matches before the cursor's line.
             bool searchTyping = session!.State.CmdLinePrefix == "/"
                 || session.State.CmdLinePrefix == "?";
-            foreach (var m in matches)
+            int index = SearchState.FindCurrentMatchIndex(matches, line, byteColumn, searchTyping);
+            if (index >= 0)
             {
-                if (m.Line < line)
-                {
-                    continue;
-                }
-
-                if (m.Line > line)
-                {
-                    break; // matches arrive sorted by line
-                }
-
-                if (m.StartByte <= byteColumn
-                    && (byteColumn < m.EndByte || (searchTyping && byteColumn == m.EndByte)))
-                {
-                    curLine = m.Line;
-                    curStart = m.StartByte;
-                    break;
-                }
+                SearchMatch current = matches[index];
+                curLine = current.Line;
+                curStart = current.StartByte;
             }
         }
 

@@ -46,7 +46,19 @@ internal static partial class ModeStatusBarItem
     private static object s_host = null!;
     private static NvimStateHub s_subscribedTo = null!;
     private static DispatcherTimer s_retry = null!;
-    private static int s_attempts;
+
+    // The shell's bottom strip can stay unarranged for a long time on a cold
+    // start. Scanning the whole visual tree twice a second until then was both
+    // wasteful and liable to stall the UI thread. Back off to a slow poll,
+    // keeping the original roughly two-minute budget. Failures are still
+    // logged at about the old ten-second cadence.
+    private const int RetryInitialMs = 500;
+    private const int RetryMaxMs = 5000;
+    private const int RetryBudgetMs = 120000;
+    private const int FailureLogIntervalMs = 10000;
+    private static int s_retryDelayMs;
+    private static long s_retryStartedTicks;
+    private static long s_lastFailureLogTicks;
 
     /// <summary>UI thread; the package posts here from ReadyChanged.</summary>
     public static void Attach(NvimSession session)
@@ -69,17 +81,22 @@ internal static partial class ModeStatusBarItem
 
         if (EnsureItem())
         {
+            StopRetry();
             s_inserted.Visibility = Visibility.Visible;
             Render();
         }
         else
         {
             // The package background-loads, which can beat the shell's status
-            // bar into existence. Retry briefly rather than never showing up.
+            // bar into existence. Retry with backoff rather than never showing
+            // up: repeated full-tree scans are what used to stall startup.
             if (s_retry == null)
             {
-                s_attempts = 0;
-                s_retry = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+                long now = NowTicks();
+                s_retryDelayMs = RetryInitialMs;
+                s_retryStartedTicks = now;
+                s_lastFailureLogTicks = now;
+                s_retry = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(s_retryDelayMs) };
                 s_retry.Tick += OnRetry;
                 s_retry.Start();
             }
@@ -102,11 +119,7 @@ internal static partial class ModeStatusBarItem
     {
         ThreadHelper.ThrowIfNotOnUIThread();
 
-        if (s_retry != null)
-        {
-            s_retry.Stop();
-            s_retry = null!;
-        }
+        StopRetry();
 
         if (s_subscribedTo != null)
         {
@@ -160,14 +173,29 @@ internal static partial class ModeStatusBarItem
     {
         ThreadHelper.ThrowIfNotOnUIThread();
 
-        // Two minutes, not ten seconds: on a cold start with a big
-        // solution the whole bottom strip stays unarranged well past the
-        // old 20-attempt window, and the badge never appeared at all.
-        // Failures log every 20th attempt; the log already says the rest.
-        if (EnsureItem(logFailure: s_attempts % 20 == 0) || ++s_attempts >= 240)
+        // Log at about the old ten-second cadence, and only then pay for the
+        // diagnostic bottom-chrome walk. The first failure was already logged
+        // by Attach's EnsureItem call.
+        bool logFailure = Elapsed(s_lastFailureLogTicks, FailureLogIntervalMs);
+        if (logFailure)
         {
+            s_lastFailureLogTicks = NowTicks();
+        }
+
+        // The budget is checked after the attempt, so a last look is always
+        // made near the two-minute mark.
+        if (EnsureItem(logFailure) || Elapsed(s_retryStartedTicks, RetryBudgetMs))
+        {
+            StopRetry();
+        }
+        else if (s_retry != null)
+        {
+            s_retryDelayMs = Math.Min(s_retryDelayMs * 2, RetryMaxMs);
+            // Stop/Start makes the new interval take effect for the next tick
+            // regardless of how DispatcherTimer handles an in-handler change.
             s_retry.Stop();
-            s_retry = null!;
+            s_retry.Interval = TimeSpan.FromMilliseconds(s_retryDelayMs);
+            s_retry.Start();
         }
 
         if (s_inserted != null)
@@ -200,6 +228,7 @@ internal static partial class ModeStatusBarItem
     private static bool EnsureItem(bool logFailure = true)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        using var perf = Infrastructure.Perf.Time("ModeStatusBarItem.EnsureItem");
         if (s_inserted != null)
         {
             return true;
@@ -210,6 +239,95 @@ internal static partial class ModeStatusBarItem
         {
             return false;
         }
+
+        // Find the host before creating any WPF elements: failed attempts used
+        // to allocate the whole strip and throw it away every half second.
+        StackPanel? strip = null;
+        var bars = new List<StatusBar>();
+        try
+        {
+            var row = FindStatusBarRow(window, bars);
+            if (row != null)
+            {
+                strip = CreateStrip();
+                DockPanel.SetDock(strip, Dock.Left);
+                row.Children.Insert(0, strip);
+                s_inserted = strip;
+                s_host = row;
+                Infrastructure.Log.Write("mode badge: docked left into the status-bar row ("
+                    + (int)row.ActualWidth + "x" + (int)row.ActualHeight + ")");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Infrastructure.Log.Write("mode badge: row insertion failed, falling back", ex);
+            // The strip may already be parented if the throw came late;
+            // the fallback below would then fail with "already a child".
+            if (strip != null && strip.Parent is Panel stuck)
+            {
+                stuck.Children.Remove(strip);
+            }
+
+            strip = null;
+            // The failed combined walk may have collected only part of the
+            // StatusBars; fall back to a fresh StatusBar-only walk, as the old
+            // discovery path effectively did after a row-search exception.
+            bars.Clear();
+            CollectStatusBars(window, bars);
+        }
+
+        if (bars.Count == 0)
+        {
+            if (logFailure)
+            {
+                Infrastructure.Log.Write("mode badge: no row DockPanel and no StatusBar found: "
+                    + DescribeBottomChrome(window));
+            }
+
+            return false;
+        }
+
+        var leftmost = bars[0];
+        double leftmostX = double.MaxValue;
+        foreach (var bar in bars)
+        {
+            try
+            {
+                var x = bar.TransformToAncestor(window).Transform(new Point(0, 0)).X;
+                if (x < leftmostX)
+                {
+                    leftmostX = x;
+                    leftmost = bar;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // Not yet arranged; a retry pass will see it placed.
+            }
+        }
+
+        var item = new StatusBarItem
+        {
+            Content = strip ?? CreateStrip(),
+            Padding = new Thickness(2, 0, 2, 0),
+        };
+        leftmost.Items.Insert(0, item);
+        s_inserted = item;
+        s_host = leftmost;
+        Infrastructure.Log.Write("mode badge: inserted as item of "
+            + leftmost.GetType().Name + " (fallback)");
+        return true;
+    }
+
+    /// <summary>
+    /// Builds the badge strip and assigns the static fields. Called only once a
+    /// host row or StatusBar has been found, so a failed discovery attempt no
+    /// longer allocates and discards WPF elements.
+    /// </summary>
+    private static StackPanel CreateStrip()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
 
         s_text = new TextBlock
         {
@@ -279,76 +397,22 @@ internal static partial class ModeStatusBarItem
         StatusBarText(s_messageText);
         strip.Children.Add(s_showCmdText);
         strip.Children.Add(s_messageBadge);
-
-        try
-        {
-            var row = FindStatusBarRow(window);
-            if (row != null)
-            {
-                DockPanel.SetDock(strip, Dock.Left);
-                row.Children.Insert(0, strip);
-                s_inserted = strip;
-                s_host = row;
-                Infrastructure.Log.Write("mode badge: docked left into the status-bar row ("
-                    + (int)row.ActualWidth + "x" + (int)row.ActualHeight + ")");
-                return true;
-            }
-        }
-        catch (Exception ex)
-        {
-            Infrastructure.Log.Write("mode badge: row insertion failed, falling back", ex);
-            // The strip may already be parented if the throw came late;
-            // the fallback below would then fail with "already a child".
-            if (strip.Parent is Panel stuck)
-            {
-                stuck.Children.Remove(strip);
-            }
-        }
-
-        var bars = new List<StatusBar>();
-        CollectStatusBars(window, bars);
-        if (bars.Count == 0)
-        {
-            if (logFailure)
-            {
-                Infrastructure.Log.Write("mode badge: no row DockPanel and no StatusBar found: "
-                    + DescribeBottomChrome(window));
-            }
-
-            return false;
-        }
-
-        var leftmost = bars[0];
-        double leftmostX = double.MaxValue;
-        foreach (var bar in bars)
-        {
-            try
-            {
-                var x = bar.TransformToAncestor(window).Transform(new Point(0, 0)).X;
-                if (x < leftmostX)
-                {
-                    leftmostX = x;
-                    leftmost = bar;
-                }
-            }
-            catch (InvalidOperationException)
-            {
-                // Not yet arranged; a retry pass will see it placed.
-            }
-        }
-
-        var item = new StatusBarItem
-        {
-            Content = strip,
-            Padding = new Thickness(2, 0, 2, 0),
-        };
-        leftmost.Items.Insert(0, item);
-        s_inserted = item;
-        s_host = leftmost;
-        Infrastructure.Log.Write("mode badge: inserted as item of "
-            + leftmost.GetType().Name + " (fallback)");
-        return true;
+        return strip;
     }
+
+    private static void StopRetry()
+    {
+        if (s_retry != null)
+        {
+            s_retry.Stop();
+            s_retry = null!;
+        }
+    }
+
+    private static long NowTicks() => Infrastructure.Perf.Now;
+
+    private static bool Elapsed(long sinceTicks, int milliseconds) =>
+        Infrastructure.Perf.Ms(sinceTicks, Infrastructure.Perf.Now) >= milliseconds;
 
     /// <summary>Called on the RPC read thread.</summary>
     private static void OnModeChanged(VimMode mode) => PostRender();

@@ -18,10 +18,10 @@ internal static partial class ModeStatusBarItem
     /// the window's root DockPanel (full height - a left dock there would
     /// be a vertical strip down the whole window). Null when nothing fits.
     /// </summary>
-    private static DockPanel FindStatusBarRow(Window window)
+    private static DockPanel FindStatusBarRow(Window window, List<StatusBar> statusBars)
     {
         var panels = new List<DockPanel>();
-        CollectDockPanels(window, panels);
+        CollectCandidates(window, panels, statusBars, false);
 
         DockPanel best = null!;
         double bestY = -1;
@@ -57,16 +57,31 @@ internal static partial class ModeStatusBarItem
         return best;
     }
 
-    private static void CollectDockPanels(DependencyObject root, List<DockPanel> found)
+    /// <summary>
+    /// Collects both candidate kinds in one walk. The fallback StatusBar list
+    /// used to need a second full-tree traversal after FindStatusBarRow came
+    /// back empty; on a cold start that doubled the cost of every failed
+    /// attempt. StatusBars are still added only at their outermost level (the
+    /// old CollectStatusBars stopped below one), while DockPanels are still
+    /// collected everywhere, including inside a StatusBar.
+    /// </summary>
+    private static void CollectCandidates(DependencyObject root, List<DockPanel> dockPanels,
+        List<StatusBar> statusBars, bool insideStatusBar)
     {
         if (root is DockPanel panel)
         {
-            found.Add(panel);
+            dockPanels.Add(panel);
+        }
+
+        if (!insideStatusBar && root is StatusBar bar)
+        {
+            statusBars.Add(bar);
+            insideStatusBar = true;
         }
 
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
         {
-            CollectDockPanels(VisualTreeHelper.GetChild(root, i), found);
+            CollectCandidates(VisualTreeHelper.GetChild(root, i), dockPanels, statusBars, insideStatusBar);
         }
     }
 

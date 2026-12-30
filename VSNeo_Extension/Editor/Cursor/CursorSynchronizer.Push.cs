@@ -9,6 +9,21 @@ namespace VSNeo_Extension.Editor;
 // The VS caret back to nvim, with the echo bookkeeping that keeps it from bouncing.
 internal sealed partial class CursorSynchronizer
 {
+    // UI thread: while an undo replays its edits, intermediate caret moves
+    // would each push a cursor at a half-finished buffer. UndoRedo releases
+    // this and sends one forced push once the final buffer and caret are in.
+    private int _caretHold;
+
+    internal void BeginCaretHold() => _caretHold++;
+
+    internal void EndCaretHold()
+    {
+        if (_caretHold > 0)
+        {
+            _caretHold--;
+        }
+    }
+
     /// <summary>
     /// Push the active view's caret into nvim. UI thread.
     ///
@@ -50,6 +65,11 @@ internal sealed partial class CursorSynchronizer
 
     private void PushCaret(Microsoft.VisualStudio.Text.SnapshotPoint point, bool force = false)
     {
+        if (_caretHold > 0 && !force)
+        {
+            return;
+        }
+
         var session = VSNeo_ExtensionPackage.Session;
         if (session == null || !session.IsReady || !VSNeoSettings.Enabled)
         {

@@ -115,4 +115,200 @@ public class KeymapCatalogTests
         Assert.False(catalog.IsInsertMapped("<Left>"));
         Assert.True(catalog.IsInsertMapped("<down>"));
     }
+
+    [Fact]
+    public void HasKeymapChildren_distinguishes_exact_shared_and_extended_mappings()
+    {
+        var catalog = new KeymapCatalog();
+        catalog.Replace(VimMode.Normal, new[]
+        {
+            Entry("g"),
+            Entry("gg"),
+            Entry("abc"),
+            Entry("abd"),
+            Entry("abef"),
+            Entry("d2w"),
+            Entry("d2j"),
+            Entry("2j"),
+        });
+
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "g"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "gg"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "a"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "ab"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "abc"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "abd"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "abe"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "abef"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "abx"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "d"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "d2"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "d2w"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "d2x"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "2"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "2j"));
+        Assert.Equal(3, catalog.KeymapChildren(VimMode.Normal, "ab").Count);
+        Assert.Single(catalog.KeymapChildren(VimMode.Normal, "g"));
+    }
+
+    [Fact]
+    public void Prefix_index_normalizes_named_and_space_tokens()
+    {
+        var catalog = new KeymapCatalog();
+        catalog.Replace(VimMode.Normal, new[]
+        {
+            Entry("<C-w>f"),
+            Entry("<C-w>v"),
+            Entry("<C-W>z"),
+            Entry("<Space>x"),
+            Entry(" y"),
+        });
+
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "<c-w>"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "<C-W>"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "<C-w>f"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "<C-w>q"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "<SPACE>"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, " "));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "<Space>x"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "<Space>q"));
+        Assert.Equal(3, catalog.KeymapChildren(VimMode.Normal, "<C-W>").Count);
+    }
+
+    [Fact]
+    public void Prefix_index_keeps_trailing_literal_angle_and_plain_case_semantics()
+    {
+        var catalog = new KeymapCatalog();
+        catalog.Replace(VimMode.Normal, new[]
+        {
+            Entry("g<f"),
+            Entry("<x"),
+        });
+        catalog.Replace(VimMode.Visual, new[]
+        {
+            Entry("Gx"),
+            Entry("<G>y"),
+        });
+
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "g<"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "g<f"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "g<x"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "<"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "<x"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "<C"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Visual, "G"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Visual, "g"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Visual, "<g>"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Visual, "<G>"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Visual, "<g>y"));
+    }
+
+    [Fact]
+    public void HasKeymapChildren_agrees_with_KeymapChildren_across_edge_cases()
+    {
+        var catalog = new KeymapCatalog();
+        catalog.Replace(VimMode.Normal, new[]
+        {
+            Entry("gg"),
+            Entry("ggg"),
+            Entry("g<f"),
+            Entry("<x"),
+            Entry("<C-w>f"),
+            Entry("<Space>x"),
+            Entry(" y"),
+            Entry("Gx"),
+            Entry("<G>z"),
+            Entry("d2w"),
+            Entry("2j"),
+        });
+
+        string[] prefixes =
+        {
+            string.Empty,
+            "g", "gg", "ggg", "g<", "g<f", "g<g", "g<z",
+            "<", "<x", "<X", "<C-w>", "<c-W>", "<C-w>f", "<C-w>q",
+            "<Space>", " ", "<SPACE>", "<Space>x", " y",
+            "G", "<g>", "<G>", "<G>z",
+            "d", "d2", "d2w", "2", "2j", "z",
+        };
+
+        foreach (string prefix in prefixes)
+        {
+            Assert.Equal(
+                catalog.KeymapChildren(VimMode.Normal, prefix).Count > 0,
+                catalog.HasKeymapChildren(VimMode.Normal, prefix));
+        }
+    }
+
+    [Fact]
+    public void Empty_tables_and_replacements_invalidate_the_prefix_index()
+    {
+        var catalog = new KeymapCatalog();
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "g"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Visual, "<C-w>"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.OperatorPending, "g"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Insert, "g"));
+
+        catalog.Replace(VimMode.Normal, new[] { Entry("gg"), Entry("<C-w>f") });
+        catalog.Replace(VimMode.Visual, new[] { Entry("yy") });
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "g"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "<c-w>"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Visual, "y"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Visual, "g"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.OperatorPending, "g"));
+
+        catalog.Replace(VimMode.Normal, new[] { Entry("ff") });
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "g"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "<c-w>"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "f"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Visual, "y"));
+
+        catalog.Replace(VimMode.Normal, new KeymapEntry[0]);
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "f"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Visual, "y"));
+    }
+
+    [Fact]
+    public void Large_prefix_index_agrees_with_the_linear_children_scan()
+    {
+        var entries = new List<KeymapEntry>();
+        for (int i = 0; i < 2000; i++)
+        {
+            string lhs = "z"
+                + (char)('a' + i % 26)
+                + (char)('a' + (i / 26) % 26)
+                + (char)('a' + (i / 676) % 26);
+            entries.Add(Entry(lhs));
+        }
+
+        var catalog = new KeymapCatalog();
+        catalog.Replace(VimMode.Normal, entries);
+
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "z"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "za"));
+        Assert.True(catalog.HasKeymapChildren(VimMode.Normal, "zaa"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "zaaa"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "zaad"));
+        Assert.False(catalog.HasKeymapChildren(VimMode.Normal, "zzzz"));
+
+        var prefixes = new HashSet<string>();
+        foreach (KeymapEntry entry in entries)
+        {
+            for (int length = 1; length < entry.Lhs.Length; length++)
+            {
+                prefixes.Add(entry.Lhs.Substring(0, length));
+            }
+        }
+
+        foreach (string prefix in prefixes)
+        {
+            Assert.True(catalog.HasKeymapChildren(VimMode.Normal, prefix), prefix);
+            Assert.NotEmpty(catalog.KeymapChildren(VimMode.Normal, prefix));
+        }
+
+        foreach (KeymapEntry entry in entries)
+        {
+            Assert.False(catalog.HasKeymapChildren(VimMode.Normal, entry.Lhs), entry.Lhs);
+        }
+    }
 }

@@ -472,6 +472,8 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
             bool switched = false;
             try
             {
+                // Deliberately resumes on the UI thread: CursorSync's switch
+                // barrier below resets UI-thread-only caret state.
                 long handle = await mirror.EnsureCreatedAsync();
 
                 // The document closed while its nvim buffer was being created:
@@ -517,6 +519,9 @@ internal sealed class TextViewCreationListener : IWpfTextViewCreationListener
                 // window, and in Vim they deliberately span files - a window each
                 // would give every document its own private jumplist, which is
                 // not how Vim behaves.
+                // Deliberately resumes on the UI thread: s_setBufPending is
+                // cleared immediately after this reply and the shown buffer,
+                // caret and folds below must be recorded in the same UI turn.
                 await session.RequestAsync("nvim_win_set_buf", 0, handle);
                 EndSetBufPending(pending);
 

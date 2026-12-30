@@ -42,6 +42,60 @@ internal sealed class SearchState
     public int CurrentMatchColor { get; private set; } = -1;
     public int YankColor { get; private set; } = -1;
 
+    /// <summary>
+    /// Index in <paramref name="matches"/> of the match the caret is on, or
+    /// -1 when there is none. <paramref name="matches"/> is the companion's
+    /// list, sorted by line. The looked-up match is the first one on
+    /// <paramref name="line"/> that holds <paramref name="byteColumn"/>; the
+    /// search binary-searches the first match whose line is at least
+    /// <paramref name="line"/> and then inspects only that line's matches, so
+    /// a cursor far down a big list does not walk past every match above it.
+    ///
+    /// A match holds the column when <c>StartByte &lt;= byteColumn</c> and
+    /// either <c>byteColumn &lt; EndByte</c>, or, while a <c>/</c> or <c>?</c>
+    /// command line is open (<paramref name="inclusiveEnd"/>), <c>byteColumn
+    /// == EndByte</c> as well: incsearch parks the cursor one past the last
+    /// character. A zero-width match (<c>StartByte == EndByte</c>) therefore
+    /// holds the column only at its own position and only with
+    /// <paramref name="inclusiveEnd"/>. When several matches on the line cover
+    /// the column, the first in the list wins.
+    /// </summary>
+    public static int FindCurrentMatchIndex(
+        IReadOnlyList<SearchMatch> matches, int line, int byteColumn, bool inclusiveEnd)
+    {
+        if (matches == null || matches.Count == 0)
+        {
+            return -1;
+        }
+
+        // First index whose Line is at least `line`.
+        int lo = 0, hi = matches.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (matches[mid].Line < line)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        for (int i = lo; i < matches.Count && matches[i].Line == line; i++)
+        {
+            SearchMatch match = matches[i];
+            if (match.StartByte <= byteColumn
+                && (byteColumn < match.EndByte || (inclusiveEnd && byteColumn == match.EndByte)))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
     public event Action? MatchesChanged;
     public event Action? HighlightsChanged;
 

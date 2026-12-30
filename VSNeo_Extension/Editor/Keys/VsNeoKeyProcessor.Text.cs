@@ -498,14 +498,15 @@ internal sealed partial class VsNeoKeyProcessor
                 _cursorSync.EndCaretHold();
                 mirror?.EndUndoBatch();
                 batchEnd = Perf.Now;
-            }
 
-            // The mirror's spans shift nvim's cursor (undoing dd re-inserts
-            // the line at the cursor row, pushing it one line down), and a
-            // caret that lands where nvim's cursor was dedupes away - nvim's
-            // shifted report then dragged the caret down a line. Forced, the
-            // push goes out behind the spans (sent inside Changed).
-            _cursorSync.SyncCaretToNvim(force: true);
+                // The mirror's spans shift nvim's cursor (undoing dd re-inserts
+                // the line at the cursor row, pushing it one line down), and a
+                // caret that lands where nvim's cursor was dedupes away - nvim's
+                // shifted report then dragged the caret down a line. Forced, the
+                // push goes out behind the batch. In the finally: an undo that
+                // threw part-way moved the caret under the hold all the same.
+                _cursorSync.SyncCaretToNvim(force: true);
+            }
 
             long finished = Perf.Now;
             if (Perf.Ms(started, finished) >= Perf.SlowUiMs)

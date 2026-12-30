@@ -43,6 +43,12 @@ internal sealed partial class BufferMirror
     // apply_spans call, in the exact order they happened.
     private int _undoBatchDepth;              // UI thread only
     private bool _undoBatchWholeBuffer;       // UI thread only
+
+    // 1 from the first held change until the batch is on the wire; read by
+    // Verify on the thread pool. Visual Studio's text is ahead of nvim by
+    // design for that long, and a drift check landing inside it resent the
+    // whole buffer, undo included - the batch's spans then applied on top.
+    private int _undoBatching;
     private readonly List<PendingChange> _undoBatch = new List<PendingChange>();
 
     private readonly struct PendingChange(ITextSnapshot before, ITextChange change)
@@ -61,6 +67,7 @@ internal sealed partial class BufferMirror
             // arriving mid-undo carries pre-undo line numbers and must be
             // parked, exactly as it was when each change sent its own write.
             Interlocked.Increment(ref _inFlight);
+            Volatile.Write(ref _undoBatching, 1);
             _undoBatchWholeBuffer = false;
             _undoBatch.Clear();
         }
@@ -100,6 +107,8 @@ internal sealed partial class BufferMirror
         }
         finally
         {
+            Volatile.Write(ref _undoBatching, 0);
+
             // After the batch's own write raised the count (TrackWrite does
             // so synchronously), so the count never touches zero in between.
             if (Interlocked.Decrement(ref _inFlight) == 0)

@@ -74,6 +74,16 @@ internal sealed partial class BufferMirror
             var snapshot = _buffer.CurrentSnapshot;
             int version = snapshot.Version.VersionNumber;
 
+            // An undo is holding its writes (BeginUndoBatch): the snapshot
+            // may already hold changes nvim has not been sent. Read after the
+            // snapshot, so a clear flag means the snapshot is from before the
+            // undo or its batch is already on the wire ahead of this request.
+            if (Volatile.Read(ref _undoBatching) == 1)
+            {
+                ScheduleVerify();
+                return;
+            }
+
             // Digest compare, not nvim_buf_get_lines(0, -1): the settled case
             // is nearly every pass, and it used to ship the whole file back
             // over the pipe on each editing pause - every line msgpack-decoded
@@ -132,7 +142,7 @@ internal sealed partial class BufferMirror
             // drift observation, so it neither counts toward the trip nor
             // grows the backoff; re-check from fresh state instead.
             int now = _buffer.CurrentSnapshot.Version.VersionNumber;
-            if (_disposed || now != version)
+            if (_disposed || now != version || Volatile.Read(ref _undoBatching) == 1)
             {
                 if (!_disposed)
                 {

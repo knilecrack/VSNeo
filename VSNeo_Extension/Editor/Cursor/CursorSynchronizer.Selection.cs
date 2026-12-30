@@ -279,7 +279,11 @@ internal sealed partial class CursorSynchronizer
     {
         try
         {
-            view.Properties.RemoveProperty(RaggedBlockKey);
+            if (view.Properties.ContainsProperty(RaggedBlockKey))
+            {
+                view.Properties.RemoveProperty(RaggedBlockKey);
+            }
+
             if (!view.Selection.IsEmpty)
             {
                 view.Selection.Clear();

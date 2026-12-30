@@ -67,6 +67,16 @@ internal sealed class StatusLineMargin : Border, IWpfTextViewMargin
     private bool _checkDrawnWidth;
     private bool _drawn;
 
+    // UI thread only: the Run objects currently in _text.Inlines, in segment
+    // order. Reused so a cursor move only changes the text that changed.
+    private readonly List<Run> _runs = new List<Run>();
+
+    // One posted Render at a time. Statusline pushes arrive on the RPC read
+    // thread, so the pending flag is Interlocked/Volatile; the delegate is
+    // allocated once and reused.
+    private int _renderPending;
+    private Action? _renderAction;
+
     // Statuslines lean on Nerd Font glyphs (powerline arrows, icons) that
     // editor fonts lack; WPF tries each family in turn, per character, so
     // only those glyphs come from here. Families that are not installed are
@@ -260,6 +270,31 @@ internal sealed class StatusLineMargin : Border, IWpfTextViewMargin
 #pragma warning restore VSTHRD001
     }
 
+    /// <summary>
+    /// Queues one render of the latest snapshot. A held key can push a
+    /// statusline on every repeat; only the last content can be visible.
+    /// </summary>
+    private void BeginRender()
+    {
+        if (Interlocked.Exchange(ref _renderPending, 1) == 1)
+        {
+            return;
+        }
+
+        // The delegate is allocated once: a held key used to queue a new
+        // Action(Render) per cursor move.
+        var render = _renderAction ??= new Action(RenderPosted);
+#pragma warning disable VSTHRD001
+        _ = Dispatcher.BeginInvoke(Infrastructure.UiPriority.Decoration, render);
+#pragma warning restore VSTHRD001
+    }
+
+    private void RenderPosted()
+    {
+        Volatile.Write(ref _renderPending, 0);
+        Render();
+    }
+
     /// <summary>RPC read thread.</summary>
     private void OnStatusLineChanged()
     {
@@ -268,9 +303,8 @@ internal sealed class StatusLineMargin : Border, IWpfTextViewMargin
         {
             return;
         }
-#pragma warning disable VSTHRD001
-        _ = Dispatcher.BeginInvoke(Infrastructure.UiPriority.Decoration, new Action(Render));
-#pragma warning restore VSTHRD001
+
+        BeginRender();
     }
 
     // The flag comes from the event, never HasAggregateFocus: inside the
@@ -321,7 +355,7 @@ internal sealed class StatusLineMargin : Border, IWpfTextViewMargin
             Opacity = 0.6;
             if (!_drawn)
             {
-                _text.Inlines.Clear();
+                ClearRuns();
             }
 
             return;
@@ -330,32 +364,118 @@ internal sealed class StatusLineMargin : Border, IWpfTextViewMargin
         Opacity = 1;
         _drawn = true;
 
-        var inlines = _text.Inlines;
-        inlines.Clear();
-        int chars = 0;
-        foreach (var seg in line.Segments)
+        CheckDrawnWidth(SyncRuns(line.Segments));
+    }
+
+    /// <summary>
+    /// Brings the TextBlock's Runs in line with nvim's segments, reusing a
+    /// Run whose style did not change. Cursor movement normally changes only
+    /// the line/column digits; clearing and recreating every Run made the
+    /// whole statusline re-layout once per cursor move.
+    /// </summary>
+    private int SyncRuns(StatusSegment[] segments)
+    {
+        if (segments.Length == 0)
         {
+            if (_runs.Count > 0)
+            {
+                ClearRuns();
+            }
+
+            return 0;
+        }
+
+        int chars = 0;
+        var inlines = _text.Inlines;
+        for (int i = 0; i < segments.Length; i++)
+        {
+            var seg = segments[i];
             chars += seg.Text.Length;
-            var run = new Run(seg.Text);
-            if (seg.Fg >= 0)
+            Run run;
+            if (i < _runs.Count)
             {
-                run.Foreground = BrushFor(seg.Fg);
+                run = _runs[i];
+            }
+            else
+            {
+                run = new Run(seg.Text);
+                _runs.Add(run);
+                inlines.Add(run);
             }
 
-            if (seg.Bg >= 0)
-            {
-                run.Background = BrushFor(seg.Bg);
-            }
+            SyncRunStyle(run, seg);
+        }
 
-            if (seg.Bold)
+        // A shorter line just trims the tail; removing the unused Runs is
+        // cheaper than clearing the collection.
+        for (int i = _runs.Count - 1; i >= segments.Length; i--)
+        {
+            inlines.Remove(_runs[i]);
+            _runs.RemoveAt(i);
+        }
+
+        return chars;
+    }
+
+    /// <summary>
+    /// Updates one reused Run in place. A style the new snapshot does not set
+    /// must be cleared, not left over from the previous template, so the Run
+    /// inherits the TextBlock's current foreground/background after a theme
+    /// or focus change exactly as a newly constructed Run would.
+    /// </summary>
+    private static void SyncRunStyle(Run run, StatusSegment segment)
+    {
+        if (!string.Equals(run.Text, segment.Text, StringComparison.Ordinal))
+        {
+            run.Text = segment.Text;
+        }
+
+        Brush? foreground = segment.Fg >= 0 ? BrushFor(segment.Fg) : null;
+        object local = run.ReadLocalValue(TextElement.ForegroundProperty);
+        if (foreground == null)
+        {
+            if (local != DependencyProperty.UnsetValue)
+            {
+                run.ClearValue(TextElement.ForegroundProperty);
+            }
+        }
+        else if (!ReferenceEquals(local, foreground))
+        {
+            run.Foreground = foreground;
+        }
+
+        Brush? background = segment.Bg >= 0 ? BrushFor(segment.Bg) : null;
+        local = run.ReadLocalValue(TextElement.BackgroundProperty);
+        if (background == null)
+        {
+            if (local != DependencyProperty.UnsetValue)
+            {
+                run.ClearValue(TextElement.BackgroundProperty);
+            }
+        }
+        else if (!ReferenceEquals(local, background))
+        {
+            run.Background = background;
+        }
+
+        local = run.ReadLocalValue(TextElement.FontWeightProperty);
+        if (segment.Bold)
+        {
+            if (!(local is FontWeight weight && weight == FontWeights.Bold))
             {
                 run.FontWeight = FontWeights.Bold;
             }
-
-            inlines.Add(run);
         }
+        else if (local != DependencyProperty.UnsetValue)
+        {
+            run.ClearValue(TextElement.FontWeightProperty);
+        }
+    }
 
-        CheckDrawnWidth(chars);
+    private void ClearRuns()
+    {
+        _text.Inlines.Clear();
+        _runs.Clear();
     }
 
     private static SolidColorBrush BrushFor(int rgb)

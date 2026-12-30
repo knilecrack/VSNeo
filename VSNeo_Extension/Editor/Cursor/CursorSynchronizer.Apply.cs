@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Threading;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Text.Editor;
@@ -222,6 +223,7 @@ internal sealed partial class CursorSynchronizer
     private void ApplyPendingCore(bool measure)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        long started = Perf.Now;
 
         // Only real nvim-driven moves belong in the latency figure; a correction
         // after an edit would report the time since some unrelated motion.
@@ -341,6 +343,9 @@ internal sealed partial class CursorSynchronizer
         // way Vim treats a closed fold - as one line.
         target = SnapOutOfCollapsedRegion(view, target, out bool snapped);
 
+        long prepEnd = Perf.Now;
+        long moveEnd = prepEnd;
+        long snapEnd = prepEnd;
         _applying = true;
         try
         {
@@ -409,6 +414,8 @@ internal sealed partial class CursorSynchronizer
                 }
             }
 
+            moveEnd = Perf.Now;
+
             // nvim still believes its cursor is inside the fold. Sending the
             // snapped position back is what lets one j cross the whole region:
             // the next motion continues from past it. Forced - the dedupe
@@ -420,6 +427,8 @@ internal sealed partial class CursorSynchronizer
             {
                 PushCaret(target, force: true);
             }
+
+            snapEnd = Perf.Now;
 
             // Contained deliberately. This runs on the dispatcher with nothing
             // above it to catch anything, so an arithmetic slip here does not
@@ -440,7 +449,19 @@ internal sealed partial class CursorSynchronizer
         {
             _applying = false;
         }
+
+        long finished = Perf.Now;
+        if (Perf.Ms(started, finished) >= Perf.SlowUiMs)
+        {
+            Log.Write("slow cursor detail: prep " + FormatMs(Perf.Ms(started, prepEnd))
+                + " ms, caret " + FormatMs(Perf.Ms(prepEnd, moveEnd))
+                + " ms, snap " + FormatMs(Perf.Ms(moveEnd, snapEnd))
+                + " ms, selection " + FormatMs(Perf.Ms(snapEnd, finished)) + " ms");
+        }
     }
+
+    private static string FormatMs(double ms) =>
+        ms.ToString("0.0", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// If <paramref name="target"/> lies strictly inside a collapsed outlining

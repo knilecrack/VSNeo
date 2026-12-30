@@ -58,6 +58,14 @@ internal sealed class ModeLineTint
     private SolidColorBrush? _fill;      // unfrozen: its Color cross-fades
     private Color _shownColor;
     private bool _hasColor;
+    private bool _colorAnimated;
+    // Last geometry written to the bar. LayoutChanged calls Update even when
+    // the careted line and the viewport did not move; assigning the same
+    // Canvas.Top / Width / Height again is pointless WPF property churn.
+    private double _left = double.NaN;
+    private double _top = double.NaN;
+    private double _width = double.NaN;
+    private double _height = double.NaN;
     private int _lastLine = -1;
     private NvimStateHub? _subscribedTo;
     private bool _readyHooked;
@@ -275,11 +283,38 @@ internal sealed class ModeLineTint
 
             // Full width of the view, on the line's text rows (a CodeLens
             // row above the text is not the cursor line).
-            Canvas.SetLeft(bar, _view.ViewportLeft);
-            Canvas.SetTop(bar, line.TextTop);
-            bar.Width = Math.Max(1, _view.ViewportWidth);
-            bar.Height = Math.Max(1, line.TextHeight);
-            bar.Visibility = Visibility.Visible;
+            double left = _view.ViewportLeft;
+            if (left != _left)
+            {
+                Canvas.SetLeft(bar, left);
+                _left = left;
+            }
+
+            if (line.TextTop != _top)
+            {
+                Canvas.SetTop(bar, line.TextTop);
+                _top = line.TextTop;
+            }
+
+            double width = Math.Max(1, _view.ViewportWidth);
+            if (width != _width)
+            {
+                bar.Width = width;
+                _width = width;
+            }
+
+            double height = Math.Max(1, line.TextHeight);
+            if (height != _height)
+            {
+                bar.Height = height;
+                _height = height;
+            }
+
+            if (bar.Visibility != Visibility.Visible)
+            {
+                bar.Visibility = Visibility.Visible;
+            }
+
             _lastLine = _view.Caret.Position.BufferPosition.GetContainingLine().LineNumber;
         }
         catch (Exception ex)
@@ -312,10 +347,16 @@ internal sealed class ModeLineTint
                 FillBehavior = FillBehavior.HoldEnd,
             };
             _fill.BeginAnimation(SolidColorBrush.ColorProperty, animation);
+            _colorAnimated = true;
         }
         else
         {
-            _fill.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            if (_colorAnimated)
+            {
+                _fill.BeginAnimation(SolidColorBrush.ColorProperty, null);
+                _colorAnimated = false;
+            }
+
             _fill.Color = target;
         }
 
@@ -326,7 +367,7 @@ internal sealed class ModeLineTint
     private void Hide()
     {
         _lastLine = -1;
-        if (_bar != null)
+        if (_bar != null && _bar.Visibility != Visibility.Collapsed)
         {
             _bar.Visibility = Visibility.Collapsed;
         }
@@ -347,6 +388,7 @@ internal sealed class ModeLineTint
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed,
         };
+        _left = _top = _width = _height = double.NaN;
         _layer.AddAdornment(AdornmentPositioningBehavior.OwnerControlled, null, null, _bar, null);
         return _bar;
     }

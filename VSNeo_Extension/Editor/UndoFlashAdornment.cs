@@ -167,6 +167,8 @@ internal sealed class UndoFlashAdornment
         }
 
         var snapshot = _view.TextSnapshot;
+        bool fadeComputed = false;
+        DoubleAnimation? fade = null;
         foreach (var line in lines)
         {
             if (line.Snapshot != snapshot)
@@ -232,7 +234,13 @@ internal sealed class UndoFlashAdornment
                     anchor = part.Value;
                 }
 
-                FadeOut(element);
+                if (!fadeComputed)
+                {
+                    fadeComputed = true;
+                    fade = CreateFade();
+                }
+
+                FadeOut(element, fade);
                 // TextRelative: the flash moves with its text as the view
                 // scrolls, and goes when its line is re-laid out (which
                 // redraws it here).
@@ -245,12 +253,30 @@ internal sealed class UndoFlashAdornment
     /// Fades with the rest of this flash: an element drawn late (a line
     /// that scrolled in) joins the fade where it already is. Without
     /// Windows animations it simply disappears when the timer ends.
+    /// One frozen animation is shared by every piece drawn in the same pass,
+    /// rather than allocating one per highlighted span.
     /// </summary>
-    private void FadeOut(UIElement element)
+    private void FadeOut(UIElement element, DoubleAnimation? fade)
     {
         if (!SystemParameters.ClientAreaAnimation)
         {
             return;
+        }
+
+        if (fade == null)
+        {
+            element.Opacity = 0;
+            return;
+        }
+
+        element.BeginAnimation(UIElement.OpacityProperty, fade);
+    }
+
+    private DoubleAnimation? CreateFade()
+    {
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            return null;
         }
 
         var elapsed = DateTime.UtcNow - _startedAt;
@@ -262,10 +288,13 @@ internal sealed class UndoFlashAdornment
 
         var remaining = HoldTime + FadeTime - elapsed - begin;
         if (remaining <= TimeSpan.Zero)
-        { element.Opacity = 0; return; }
+        {
+            return null;
+        }
 
         var fade = new DoubleAnimation(1, 0, new Duration(remaining)) { BeginTime = begin };
-        element.BeginAnimation(UIElement.OpacityProperty, fade);
+        fade.Freeze();
+        return fade;
     }
 
     /// <summary>IncSearch's background, like the yank flash; highlight-undo.nvim's look.</summary>

@@ -76,12 +76,32 @@ internal sealed partial class FoldSynchronizer
         {
             return;
         }
+
+        // A document being opened is primed before nvim_win_set_buf points
+        // nvim's window at it. folds_set refuses a path that is not nvim's
+        // current buffer, so a push here would be dropped; Attach sends the
+        // regions once the switch has landed. Skip scheduling it at all so a
+        // busy UI cannot delay this callback until after the switch, where it
+        // would push a second time.
+        if (TextViewCreationListener.SwitchingNvimBuffer)
+        {
+            return;
+        }
 #pragma warning disable VSTHRD001
         _ = dispatcher.BeginInvoke(Infrastructure.UiPriority.Decoration, new Action(() =>
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             var view = _view;
             if (view == null || view.IsClosed || !ReferenceEquals(view.TextBuffer, buffer))
+            {
+                return;
+            }
+
+            // A switch may have started after this was queued, or the primed
+            // buffer may never have been the shown document. Only a re-prime
+            // of the document already on screen is ours to push from here.
+            if (TextViewCreationListener.SwitchingNvimBuffer
+                || !ReferenceEquals(TextViewCreationListener.ShownBuffer, buffer))
             {
                 return;
             }

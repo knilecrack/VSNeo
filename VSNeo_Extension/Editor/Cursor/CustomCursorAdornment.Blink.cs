@@ -11,6 +11,16 @@ namespace VSNeo_Extension.Editor;
 // The blink: timers for the plain styles, animations for the smooth ones.
 internal sealed partial class CustomCursorAdornment
 {
+    // Whether a blink timer or animation is actually attached. StopBlink runs
+    // on every layout while the cursor is inactive, on every caret move, and
+    // when styles switch; clearing animations and resetting Opacity/ScaleY
+    // unconditionally made those events do WPF work even when nothing was
+    // blinking.
+    private bool _blinkDelayRunning;
+    private bool _blinkTimerRunning;
+    private bool _opacityAnimated;
+    private bool _scaleAnimated;
+
     /// <summary>
     /// Solid while moving, blinking once it rests: every caret move stops
     /// the blink and re-arms it one blink interval later, as Visual Studio
@@ -31,12 +41,19 @@ internal sealed partial class CustomCursorAdornment
         _blinkDelay.Tick -= OnBlinkDelay;
         _blinkDelay.Tick += OnBlinkDelay;
         _blinkDelay.Interval = TimeSpan.FromMilliseconds(interval);
+        _blinkDelayRunning = true;
         _blinkDelay.Start();
     }
 
     private void OnBlinkDelay(object sender, EventArgs e)
     {
+        if (!_blinkDelayRunning)
+        {
+            return;
+        }
+
         _blinkDelay?.Stop();
+        _blinkDelayRunning = false;
         if (_closed || _shape == null || _shape.Visibility != Visibility.Visible)
         {
             return;
@@ -69,30 +86,34 @@ internal sealed partial class CustomCursorAdornment
                 _blinkTimer.Tick += OnBlinkTick;
                 _blinkTimer.Interval = TimeSpan.FromMilliseconds(CaretBlinkMs());
                 _shape.Opacity = 0;
+                _blinkTimerRunning = true;
                 _blinkTimer.Start();
                 break;
 
             case CursorBlinking.Smooth:
                 // VS Code: opacity 1 for 0-20%, 0 from 60%, ease-in-out.
                 _shape.BeginAnimation(UIElement.OpacityProperty, Pulse(0.2, 0.6));
+                _opacityAnimated = true;
                 break;
 
             case CursorBlinking.Phase:
                 // VS Code: opacity 1 for 0-20%, 0 from 90%.
                 _shape.BeginAnimation(UIElement.OpacityProperty, Pulse(0.2, 0.9));
+                _opacityAnimated = true;
                 break;
 
             case CursorBlinking.Expand:
                 // VS Code: scaleY 1 for 0-20%, 0 from 80% - the cursor
                 // collapses into its vertical centre and grows back.
                 _scale.BeginAnimation(ScaleTransform.ScaleYProperty, Pulse(0.2, 0.8));
+                _scaleAnimated = true;
                 break;
         }
     }
 
     private void OnBlinkTick(object sender, EventArgs e)
     {
-        if (_shape == null)
+        if (!_blinkTimerRunning || _shape == null)
         {
             return;
         }
@@ -128,17 +149,43 @@ internal sealed partial class CustomCursorAdornment
 
     private void StopBlink()
     {
-        _blinkDelay?.Stop();
-        _blinkTimer?.Stop();
-        if (_shape != null)
+        if (_blinkDelayRunning)
+        {
+            _blinkDelay?.Stop();
+            _blinkDelayRunning = false;
+        }
+
+        bool resetOpacity = _opacityAnimated;
+        if (_opacityAnimated)
         {
             // A null animation hands the property back to its base value.
-            _shape.BeginAnimation(UIElement.OpacityProperty, null);
+            _shape?.BeginAnimation(UIElement.OpacityProperty, null);
+            _opacityAnimated = false;
+        }
+
+        if (_blinkTimerRunning)
+        {
+            _blinkTimer?.Stop();
+            _blinkTimerRunning = false;
+            resetOpacity = true;
+        }
+
+        if (!resetOpacity && !_scaleAnimated)
+        {
+            return;
+        }
+
+        if (resetOpacity && _shape != null)
+        {
             _shape.Opacity = 1;
         }
 
-        _scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-        _scale.ScaleY = 1;
+        if (_scaleAnimated)
+        {
+            _scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _scale.ScaleY = 1;
+            _scaleAnimated = false;
+        }
     }
 
     // ---- settings -------------------------------------------------------

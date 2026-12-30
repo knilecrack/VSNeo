@@ -65,16 +65,7 @@ internal sealed class KeymapCatalog
             return false;
         }
 
-        Table table = TableFor(mode);
-        for (int m = 0; m < table.Tokens.Length; m++)
-        {
-            if (IsStrictPrefix(prefix, table.Tokens[m]))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return TableFor(mode).HasStrictPrefix(prefix);
     }
 
     /// <summary>Replaces one mode's table wholesale. Called on the RPC read thread.</summary>
@@ -174,16 +165,23 @@ internal sealed class KeymapCatalog
         // The folded space token matches only the "<Space>" spelling.
         if (token.Length == 1)
         {
-            return token[0] == ' '
-                && innerLength == 5
-                && (s[innerStart] == 's' || s[innerStart] == 'S')
-                && (s[innerStart + 1] == 'p' || s[innerStart + 1] == 'P')
-                && (s[innerStart + 2] == 'a' || s[innerStart + 2] == 'A')
-                && (s[innerStart + 3] == 'c' || s[innerStart + 3] == 'C')
-                && (s[innerStart + 4] == 'e' || s[innerStart + 4] == 'E');
+            return token[0] == ' ' && IsSpaceToken(s, innerStart, innerLength);
         }
 
-        // Stored tokens are "<lowered inner>"; compare case-insensitively.
+        return NamedTokenMatches(s, innerStart, innerLength, token);
+    }
+
+    private static bool IsSpaceToken(string s, int innerStart, int innerLength) =>
+        innerLength == 5
+        && (s[innerStart] == 's' || s[innerStart] == 'S')
+        && (s[innerStart + 1] == 'p' || s[innerStart + 1] == 'P')
+        && (s[innerStart + 2] == 'a' || s[innerStart + 2] == 'A')
+        && (s[innerStart + 3] == 'c' || s[innerStart + 3] == 'C')
+        && (s[innerStart + 4] == 'e' || s[innerStart + 4] == 'E');
+
+    /// <summary>Stored named tokens are "&lt;lowered inner&gt;"; compare case-insensitively.</summary>
+    private static bool NamedTokenMatches(string s, int innerStart, int innerLength, string token)
+    {
         if (token.Length != innerLength + 2 || token[0] != '<' || token[token.Length - 1] != '>')
         {
             return false;
@@ -239,10 +237,10 @@ internal sealed class KeymapCatalog
     }
 
     /// <summary>
-    /// A pushed mapping set: the public entries, plus each lhs pre-split into
-    /// normalized tokens once, so the per-keystroke prefix match never
-    /// tokenizes again. Immutable after construction; the field reference is
-    /// swapped whole, so key-path readers never see a half-built table.
+    /// A pushed mapping set: the public entries, each lhs pre-split into
+    /// normalized tokens once, and a token trie built from those tokens once.
+    /// Immutable after construction; the field reference is swapped whole, so
+    /// key-path readers never see a half-built table or index.
     /// </summary>
     private sealed class Table
     {
@@ -251,11 +249,205 @@ internal sealed class KeymapCatalog
 
         public readonly KeymapEntry[] Entries;
         public readonly string[][] Tokens;
+        private readonly PrefixNode _root = new PrefixNode();
 
         public Table(KeymapEntry[] entries, string[][] tokens)
         {
             Entries = entries;
             Tokens = tokens;
+
+            // Build the trie once per table. Every node is a token prefix of at
+            // least one mapping; a prefix has children exactly when some
+            // mapping is strictly longer than it, which is the old
+            // IsStrictPrefix test without scanning the whole table.
+            for (int m = 0; m < tokens.Length; m++)
+            {
+                PrefixNode node = _root;
+                string[] mapping = tokens[m];
+                for (int t = 0; t < mapping.Length; t++)
+                {
+                    node = node.GetOrAdd(mapping[t]);
+                }
+            }
+        }
+
+        public bool HasStrictPrefix(string prefix) => _root.HasStrictPrefix(prefix);
+    }
+
+    /// <summary>
+    /// One trie node: single-character tokens in a char-keyed map (the common
+    /// case, allocation-free to look up) and named tokens in a second
+    /// char-keyed trie over their normalized inner text, so both kinds walk
+    /// the prefix token by token without touching the mapping table.
+    /// </summary>
+    private sealed class PrefixNode
+    {
+        private Dictionary<char, PrefixNode>? _plain;
+        private NamedNode? _named;
+
+        private bool HasChildren =>
+            (_plain != null && _plain.Count > 0) || _named != null;
+
+        public PrefixNode GetOrAdd(string token)
+        {
+            if (token.Length == 1)
+            {
+                _plain ??= new Dictionary<char, PrefixNode>();
+                if (!_plain.TryGetValue(token[0], out PrefixNode? plainChild) || plainChild == null)
+                {
+                    plainChild = new PrefixNode();
+                    _plain.Add(token[0], plainChild);
+                }
+
+                return plainChild;
+            }
+
+            _named ??= new NamedNode();
+            NamedNode node = _named;
+            for (int i = 1; i < token.Length - 1; i++)
+            {
+                node = node.GetOrAdd(token[i]);
+            }
+
+            PrefixNode? child = node.Child;
+            if (child == null)
+            {
+                child = new PrefixNode();
+                node.Child = child;
+            }
+
+            return child;
+        }
+
+        /// <summary>
+        /// Walks <paramref name="prefix"/> token by token using the exact
+        /// parsing/normalization rules of IsStrictPrefix/MatchToken, then asks
+        /// whether any mapping continues past the consumed tokens.
+        /// </summary>
+        public bool HasStrictPrefix(string prefix)
+        {
+            if (prefix.Length == 0)
+            {
+                return false;
+            }
+
+            PrefixNode node = this;
+            int i = 0;
+            while (i < prefix.Length)
+            {
+                if (prefix[i] != '<')
+                {
+                    char c = prefix[i++];
+                    if (node._plain == null
+                        || !node._plain.TryGetValue(c, out PrefixNode? next)
+                        || next == null)
+                    {
+                        return false;
+                    }
+
+                    node = next;
+                    continue;
+                }
+
+                int close = prefix.IndexOf('>', i + 1);
+                if (close < 0)
+                {
+                    if (node._plain == null
+                        || !node._plain.TryGetValue('<', out PrefixNode? nextLiteral)
+                        || nextLiteral == null)
+                    {
+                        return false;
+                    }
+
+                    node = nextLiteral;
+                    i++;
+                    continue;
+                }
+
+                int innerStart = i + 1;
+                int innerLength = close - innerStart;
+                if (IsSpaceToken(prefix, innerStart, innerLength))
+                {
+                    if (node._plain == null
+                        || !node._plain.TryGetValue(' ', out PrefixNode? space)
+                        || space == null)
+                    {
+                        return false;
+                    }
+
+                    node = space;
+                }
+                else if (!node.TryNamed(prefix, innerStart, innerLength, out PrefixNode? named)
+                         || named == null)
+                {
+                    return false;
+                }
+                else
+                {
+                    node = named;
+                }
+
+                i = close + 1;
+            }
+
+            return node.HasChildren;
+        }
+
+        private bool TryNamed(
+            string prefix, int innerStart, int innerLength, out PrefixNode? child)
+        {
+            NamedNode? node = _named;
+            for (int k = 0; k < innerLength && node != null; k++)
+            {
+                Dictionary<char, NamedNode>? nextByChar = node.Next;
+                if (nextByChar == null
+                    || !nextByChar.TryGetValue(
+                        char.ToLowerInvariant(prefix[innerStart + k]), out NamedNode? next)
+                    || next == null)
+                {
+                    node = null;
+                    break;
+                }
+
+                node = next;
+            }
+
+            PrefixNode? found = node?.Child;
+            if (found != null)
+            {
+                child = found;
+                return true;
+            }
+
+            child = null;
+            return false;
+        }
+
+        /// <summary>
+        /// The named-token edges: the key is the lowered inner text of a token
+        /// ("&lt;C-W&gt;" and "&lt;c-w&gt;" both become "c-w"), kept as a char
+        /// trie so lookup matches NamedTokenMatches without allocating a
+        /// normalized token string or scanning sibling names.
+        /// </summary>
+        private sealed class NamedNode
+        {
+            private Dictionary<char, NamedNode>? _next;
+
+            public Dictionary<char, NamedNode>? Next => _next;
+
+            public PrefixNode? Child { get; set; }
+
+            public NamedNode GetOrAdd(char c)
+            {
+                _next ??= new Dictionary<char, NamedNode>();
+                if (!_next.TryGetValue(c, out NamedNode? next) || next == null)
+                {
+                    next = new NamedNode();
+                    _next.Add(c, next);
+                }
+
+                return next;
+            }
         }
     }
 }
